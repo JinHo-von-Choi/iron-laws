@@ -206,13 +206,14 @@ class ScanResultBuilder:
 
         self._apply_gates(summary, violations, sources, ledger)
 
-        if files_scanned == 0:
-            summary.scan_status = "empty"
-            summary.grade = NOT_SCANNED_GRADE  # 점검한 파일이 없으면 통과가 아니라 '점검 없음'이다
-            summary.is_passed = False
-        elif any(d.severity == "error" for d in self._diagnostics):
+        # 오류 진단을 먼저 본다. 원본 코드 파일을 모두 건너뛰어 점검한 파일이 0개여도 '빈 점검'(--allow-empty로 통과 가능)이 아니라 '불완전'이다
+        if any(d.severity == "error" for d in self._diagnostics):
             summary.scan_status = "incomplete"
             summary.grade = INCOMPLETE_GRADE  # 일부를 점검하지 못했으면 등급과 통과를 확정하지 않는다
+            summary.is_passed = False
+        elif files_scanned == 0:
+            summary.scan_status = "empty"
+            summary.grade = NOT_SCANNED_GRADE  # 점검한 파일이 없으면 통과가 아니라 '점검 없음'이다
             summary.is_passed = False
         return summary
 

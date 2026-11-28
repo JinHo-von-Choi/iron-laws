@@ -245,7 +245,7 @@ class CorsRule(AiRule):
         re.compile(r"""allow_origins\s*=\s*\[\s*['"]\*['"]\s*\]|allow_origin_regex\s*=\s*['"]\.\*['"]"""),
         re.compile(r"""CORS_ALLOW_ALL_ORIGINS\s*=\s*True|CORS_ORIGIN_ALLOW_ALL\s*=\s*True"""),
         re.compile(r"""(?<![\w.])CORS\(\s*app\s*\)"""),
-        re.compile(r"""@CrossOrigin\s*(?:\(\s*(?:origins\s*=\s*)?["']\*["']\s*\))?\s*$|@CrossOrigin\(\s*(?:origins\s*=\s*)?["']\*["']"""),
+        re.compile(r"""@CrossOrigin\s*+(?:\(\s*+(?:origins\s*+=\s*+)?["']\*["']\s*+\))?\s*+$|@CrossOrigin\(\s*(?:origins\s*=\s*)?["']\*["']"""),
         re.compile(r"""(?:setAllowedOrigins|addAllowedOrigin|allowedOrigins|allowedOriginPatterns|addAllowedOriginPattern)\([^)]*["']\*["']"""),
         re.compile(r"""AllowAnyOrigin\(\)|SetIsOriginAllowed\([^)]*=>\s*true"""),
         re.compile(r"""AllowAllOrigins\s*:\s*true|AllowedOrigins\s*:\s*\[\]string\{\s*"\*"\s*\}"""),
@@ -366,14 +366,14 @@ class DevOpsConfigRule(AiRule):
     def _actions(self, src: SourceFile) -> list[Violation]:
         found = []
         lines = src.code_lines
-        if re.search(r"^\s*pull_request_target\b|\bon:\s*\[?[^\n]*pull_request_target", src.code_text, re.MULTILINE) and re.search(r"github\.(event\.pull_request\.head|head_ref)", src.code_text):
+        if re.search(r"^[ \t]*pull_request_target\b|\bon:\s*\[?[^\n]*pull_request_target", src.code_text, re.MULTILINE) and re.search(r"github\.(event\.pull_request\.head|head_ref)", src.code_text):
             idx = next(i for i, text_line in enumerate(lines, start=1) if "pull_request_target" in text_line)
             found.append(self.at_line(src, idx, "pull_request_target에서 PR 코드를 체크아웃해 실행하면 외부 기여자가 저장소 비밀을 탈취할 수 있습니다.", severity=Severity.HIGH))
         run_indent: int | None = None
         for idx, line in enumerate(lines, start=1):
             stripped = line.strip()
             indent = len(line) - len(line.lstrip())
-            if re.match(r"\s*-?\s*run\s*:", line):
+            if re.match(r"\s*+-?\s*+run\s*+:", line):
                 run_indent = indent
                 body = line.split(":", 1)[1]
             elif run_indent is not None and stripped and indent <= run_indent:
@@ -384,7 +384,7 @@ class DevOpsConfigRule(AiRule):
             in_run = run_indent is not None
             if in_run and re.search(r"\$\{\{\s*github\.event\.(issue|pull_request|comment|review|head_commit|commits|discussion)[^}]*\.(title|body|message|name|ref|label|email|login)\s*\}\}", body):
                 found.append(self.at_line(src, idx, "run 스크립트에 외부 입력(PR 제목/본문 등)이 직접 삽입되어 명령어 주입이 가능합니다. env로 전달하십시오.", severity=Severity.HIGH))
-            if re.search(r"echo\s+[^\n]*\$\{\{\s*secrets\.", body):
+            if re.search(r"echo\s++[^\n]*\$\{\{\s*secrets\.", body):
                 found.append(self.at_line(src, idx, "비밀 값을 echo로 출력합니다. 로그에 노출될 수 있습니다.", severity=Severity.HIGH))
             if re.match(r"\s*permissions\s*:\s*write-all\b", line):
                 found.append(self.at_line(src, idx, "워크플로 권한이 write-all입니다. 필요한 권한만 지정하십시오.", severity=Severity.MEDIUM))

@@ -7,6 +7,7 @@
 import re
 from collections import defaultdict
 
+from iron_laws.core.display import md_inline
 from iron_laws.core.models import AuditReport, Violation
 from iron_laws.reporters.coverage import STATUS_MANUAL, build_design_status, build_item_status
 from iron_laws.rules.base import BaseRule
@@ -45,7 +46,7 @@ def generate_review_report(report: AuditReport, rules: list[BaseRule], tool_vers
     grouped: dict[str, list[str]] = defaultdict(list)
     for rule_id, items in sorted(by_rule.items()):
         sample = items[0]
-        places = ", ".join(f"`{v.file_path.as_posix()}:{v.line_number}`" for v in items[:SAMPLE_LOCATIONS])
+        places = ", ".join(md_inline(f"{v.file_path.as_posix()}:{v.line_number}") for v in items[:SAMPLE_LOCATIONS])
         more = f" 외 {len(items) - SAMPLE_LOCATIONS}건" if len(items) > SAMPLE_LOCATIONS else ""
         lines = [f"#### {sample.rule_name} ({rule_id}) — {len(items)}건 · 최고 심각도 {max((v.severity for v in items), key=lambda s: ['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'].index(s.value)).value}"]
         lines.append(f"- 현황: {sample.message}")

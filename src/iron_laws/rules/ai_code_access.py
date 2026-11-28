@@ -5,6 +5,7 @@ import re
 
 from iron_laws.core.models import Confidence, IronLaw, RuleLayer, Severity, Violation
 from iron_laws.engine.ast_tools import (
+    bare_callee,
     enclosing_function,
     identifiers_in,
     is_literal,
@@ -14,6 +15,7 @@ from iron_laws.engine.ast_tools import (
 )
 from iron_laws.engine.languages import JS_FAMILY, Lang
 from iron_laws.engine.project import ProjectContext
+from iron_laws.engine.routes import SENSITIVE_PATH
 from iron_laws.engine.source import SourceFile
 from iron_laws.engine.taint import is_tainted
 from iron_laws.rules.ai_code_common import (
@@ -148,7 +150,7 @@ class DatabaseAccessPolicyRule(AiRule):
     severity = Severity.HIGH
     plain = "Supabase·Firebase는 브라우저에서 DB를 직접 호출하는 구조라서 '접근 규칙(RLS/보안 규칙)'이 곧 보안의 전부입니다. 규칙이 없거나 모두 허용이면 누구나 전체 데이터를 읽고 지울 수 있습니다."
     how_to_fix = "모든 테이블에 `alter table ... enable row level security;`를 켜고 `auth.uid() = user_id` 같은 소유자 조건의 policy를 만드세요. Firebase는 `allow read, write: if request.auth != null && request.auth.uid == resource.data.uid` 형태로 제한하세요."
-    open_rules = re.compile(r"allow\s+[\w\s,]+:\s*if\s+true\b")
+    open_rules = re.compile(r"allow\s++[\w\s,]+:\s*+if\s++true\b")
     timebomb = re.compile(r"request\.time\s*<\s*timestamp\.date\(")
     json_open = re.compile(r"""["']\.(read|write)["']\s*:\s*(true|["']true["'])""")
     open_policy = re.compile(r"(?is)create\s+policy\b[^;]*?\b(?:using|with\s+check)\s*\(\s*true\s*\)")
@@ -198,8 +200,23 @@ class DatabaseAccessPolicyRule(AiRule):
         return found
 
 
+# 아무것도 바꾸지 않는 호출: 기록 남기기, 응답 만들기, 요청 정보 읽기
+NO_EFFECT_CALL = re.compile(
+    r"^(?:(?:log|logger|LOG|LOGGER|console|System\.out|System\.err)\.\w+|(?:ResponseEntity|ok|noContent|accepted|status)(?:\.\w+)*|"
+    r"(?:request|req|httpRequest|servletRequest)\.(?:getRequestURL|getRequestURI|getMethod|getHeader|getQueryString|getRemoteAddr))$"
+)
+
+
+def _no_effect(src: SourceFile, fn) -> bool:
+    """핸들러가 기록과 응답만 하고 데이터를 바꾸지 않는가(받은 요청을 기록만 하는 수집 주소 등)"""
+    if any(n.type in ("assignment", "assignment_expression", "update_expression") for n in walk(fn)):
+        return False
+    calls = [c for c in iter_calls(src) if fn.start_byte <= c.node.start_byte and c.node.end_byte <= fn.end_byte]
+    return all(NO_EFFECT_CALL.match(bare_callee(c.callee)) for c in calls)
+
+
 class UnauthenticatedEndpointRule(BaseRule):
-    version = 3  # Next.js Server Actions도 엔드포인트로 판정한다
+    version = 3  # Next.js Server Actions도 엔드포인트로 판정하고, 기록과 응답만 하는 Java 핸들러는 메서드만으로 중요 기능으로 보지 않는다
     rule_id = "IL-525"
     name = "인증 확인이 보이지 않는 중요 기능 엔드포인트 탐지"
     iron_law = IronLaw.LAW_5
@@ -220,6 +237,8 @@ class UnauthenticatedEndpointRule(BaseRule):
             if route.auth == "yes" or not (route.sensitive or route.kind == "admin"):
                 continue
             src = by_path[route.file]
+            if route.kind != "admin" and not SENSITIVE_PATH.search(route.path) and src.lang in (Lang.JAVA, Lang.KOTLIN) and _no_effect(src, route.node):
+                continue  # 쓰기 메서드라서 중요 기능으로 잡혔지만 핸들러가 아무것도 바꾸지 않는다
             where = f"{route.method} {route.path} 라우트"
             if route.auth == "no":
                 found.append(self.at_node(src, route.node, f"{where}에 인증·권한 확인이 보이지 않습니다({route.auth_reason}). 로그인하지 않은 사용자도 호출할 수 있는지 확인하십시오.", confidence=Confidence.REVIEW))

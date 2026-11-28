@@ -8,13 +8,17 @@ git 훅이나 설치 스크립트는 실행하지 않는다. (git apply는 훅�
 
 import hashlib
 import re
-import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from iron_laws.core.git_safe import run_git
+
 MAX_PATCH_BYTES = 2_000_000
-DIFF_HEADER_RE = re.compile(r"^(?:---|\+\+\+) (?:[ab]/)?(?P<path>.+?)(?:\t.*)?$")
-GIT_HEADER_RE = re.compile(r"^diff --git a/(?P<a>.+?) b/(?P<b>.+)$")
+DIFF_HEADER_RE = re.compile(r"^(?:---|\+\+\+) (?P<path>.+?)(?:\t.*)?$")
+GIT_HEADER_RE = re.compile(r"^diff --git (?P<rest>.+)$")
+UNQUOTED_PAIR_RE = re.compile(r"^a/(?P<a>.+?) b/(?P<b>.+)$")
+QUOTED_TOKEN_RE = re.compile(r'"(?:\\.|[^"\\])*"')
+C_ESCAPES = {"a": 7, "b": 8, "t": 9, "n": 10, "v": 11, "f": 12, "r": 13, '"': 34, "\\": 92}
 # 후보 patch가 건드리면 안 되는 저장소 내부·실행 위험 경로
 FORBIDDEN_PARTS = (".git", ".githooks", ".husky")
 
@@ -29,6 +33,64 @@ class PatchInfo:
     renamed: list[tuple[str, str]] = field(default_factory=list)
     binary: bool = False
     problems: list[str] = field(default_factory=list)  # 안전하지 않은 점. 하나라도 있으면 적용하지 않는다
+
+
+def unquote_path(token: str) -> str:
+    """git이 따옴표로 감싼 경로("b/conf\\164est.py")를 git apply와 같은 파일 이름으로 푼다. 따옴표가 없으면 그대로 돌려준다"""
+    if len(token) < 2 or token[0] != '"' or token[-1] != '"':
+        return token
+    body, out, i = token[1:-1], bytearray(), 0
+    while i < len(body):
+        if body[i] == "\\" and i + 1 < len(body):
+            nxt = body[i + 1]
+            if re.match(r"[0-7]{3}", body[i + 1 : i + 4]):
+                out.append(int(body[i + 1 : i + 4], 8) & 0xFF)
+                i += 4
+                continue
+            if nxt in C_ESCAPES:
+                out.append(C_ESCAPES[nxt])
+                i += 2
+                continue
+        out.extend(body[i].encode("utf-8"))
+        i += 1
+    return out.decode("utf-8", errors="surrogateescape")
+
+
+def _strip_side(path: str) -> str:
+    return path[2:] if path.startswith(("a/", "b/")) else path
+
+
+def _git_header_paths(rest: str) -> tuple[str, str] | None:
+    """diff --git 뒤의 두 경로. 한쪽이나 양쪽이 따옴표로 감싸여 있어도 읽는다"""
+    if rest.startswith('"'):
+        m = QUOTED_TOKEN_RE.match(rest)
+        if m is None:
+            return None
+        a, b = m.group(0), rest[m.end() :].strip()
+    elif rest.endswith('"'):
+        start = rest.rfind(' "')
+        if start < 0:
+            return None
+        a, b = rest[:start], rest[start + 1 :]
+    else:
+        m = UNQUOTED_PAIR_RE.match(rest)
+        if m is None:
+            return None
+        return m.group("a"), m.group("b")
+    return _strip_side(unquote_path(a)), _strip_side(unquote_path(b))
+
+
+def _header_path(line: str) -> str | None:
+    """--- / +++ 줄의 경로. 따옴표로 감싼 경로는 풀고, a/·b/ 접두어를 뗀다"""
+    rest = line[4:]
+    if rest.startswith('"'):
+        m = QUOTED_TOKEN_RE.match(rest)
+        raw = m.group(0) if m else rest
+    else:
+        m = DIFF_HEADER_RE.match(line)
+        raw = m.group("path") if m else rest
+    path = unquote_path(raw)
+    return "/dev/null" if path in ("/dev/null", "a/dev/null", "b/dev/null") else _strip_side(path)
 
 
 def _unsafe_path(path: str) -> str | None:
@@ -59,29 +121,33 @@ def inspect_patch(patch_path: Path) -> PatchInfo:
             info.problems.append("바이너리 patch는 지원하지 않는다")
         if line.startswith(("new file mode", "old mode", "new mode")) and "120000" in line:
             info.problems.append("symlink를 만드는 patch는 지원하지 않는다")
-        if line.startswith("rename from "):
-            pending_rename = line[len("rename from ") :]
-        elif line.startswith("rename to ") and pending_rename is not None:
-            info.renamed.append((pending_rename, line[len("rename to ") :]))
+        paths: list[str] = []
+        if line.startswith(("rename from ", "copy from ")):
+            pending_rename = unquote_path(line.split(" ", 2)[2])
+            paths.append(pending_rename)
+        elif line.startswith(("rename to ", "copy to ")):
+            target = unquote_path(line.split(" ", 2)[2])
+            paths.append(target)
+            if line.startswith("rename to ") and pending_rename is not None:
+                info.renamed.append((pending_rename, target))
             pending_rename = None
         m = GIT_HEADER_RE.match(line)
+        header_path = _header_path(line) if line.startswith(("--- ", "+++ ")) else None
         if m:
-            for path in (m.group("a"), m.group("b")):
-                if path not in seen:
-                    seen.add(path)
-                    info.files.append(path)
-        else:
-            m = DIFF_HEADER_RE.match(line)
-            if m and m.group("path") != "/dev/null" and not line.startswith("--- a/dev/null"):
-                path = m.group("path")
-                if path not in seen:
-                    seen.add(path)
-                    info.files.append(path)
-        if line.startswith("--- /dev/null"):
+            pair = _git_header_paths(m.group("rest"))
+            if pair is not None:  # 읽지 못한 머리줄은 --- / +++ 줄과 적용 뒤 폴더 비교로 경로를 얻는다
+                paths.extend(pair)
+        elif header_path is not None and header_path != "/dev/null":
+            paths.append(header_path)
+        for path in paths:
+            if path not in seen:
+                seen.add(path)
+                info.files.append(path)
+        if header_path == "/dev/null" and line.startswith("--- "):
             info.created.append("")  # 다음 +++ 줄에서 경로를 채운다
-        if line.startswith("+++ ") and info.created and info.created[-1] == "":
-            info.created[-1] = line[4:].removeprefix("b/").split("\t")[0]
-        if line.startswith("+++ /dev/null"):
+        if line.startswith("+++ ") and info.created and info.created[-1] == "" and header_path not in (None, "/dev/null"):
+            info.created[-1] = header_path
+        if header_path == "/dev/null" and line.startswith("+++ "):
             info.deleted.append("")
     for path in info.files:
         problem = _unsafe_path(path)
@@ -93,19 +159,24 @@ def inspect_patch(patch_path: Path) -> PatchInfo:
     return info
 
 
+def apply_env(workdir: Path) -> dict[str, str]:
+    """임시 사본에서 git apply를 돌릴 환경: 시스템·사용자 설정을 읽지 않고, 사본 위쪽 폴더의 저장소를 찾아 올라가지 않는다."""
+    return {
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_CONFIG_GLOBAL": "/dev/null",
+        "HOME": str(workdir),
+        "PATH": "/usr/bin:/bin:/usr/local/bin",
+        "GIT_CEILING_DIRECTORIES": str(workdir.resolve().parent),
+    }
+
+
 def apply_patch(patch_path: Path, workdir: Path) -> tuple[bool, str]:
     """workdir 안에서 patch를 적용한다. 저장소가 아닌 임시 폴더이므로 git 훅·설정이 끼어들지 않는다."""
-    env = {"GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null", "HOME": str(workdir), "PATH": "/usr/bin:/bin:/usr/local/bin"}
-    checked = subprocess.run(
-        ["git", "apply", "--check", "--whitespace=nowarn", str(patch_path.resolve())],
-        cwd=workdir, capture_output=True, text=True, env=env, timeout=60,
-    )
+    env = apply_env(workdir)
+    checked = run_git(["apply", "--check", "--whitespace=nowarn", str(patch_path.resolve())], workdir, text=True, env=env, timeout=60)
     if checked.returncode != 0:
         return False, (checked.stderr or checked.stdout).strip()[:500]
-    applied = subprocess.run(
-        ["git", "apply", "--whitespace=nowarn", str(patch_path.resolve())],
-        cwd=workdir, capture_output=True, text=True, env=env, timeout=60,
-    )
+    applied = run_git(["apply", "--whitespace=nowarn", str(patch_path.resolve())], workdir, text=True, env=env, timeout=60)
     if applied.returncode != 0:
         return False, (applied.stderr or applied.stdout).strip()[:500]
     return True, ""

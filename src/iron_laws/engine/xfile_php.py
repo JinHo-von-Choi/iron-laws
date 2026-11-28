@@ -58,7 +58,7 @@ def uses(src: SourceFile) -> dict[str, str]:
 
     def find() -> dict[str, str]:
         table = {}
-        for m in re.finditer(r"(?im)^\s*use\s+([\w\\]+)(?:\s+as\s+(\w+))?\s*;", src.code_text):
+        for m in re.finditer(r"(?im)^[ \t]*use\s+([\w\\]+)(?:\s+as\s+(\w+))?\s*;", src.code_text):
             simple = m.group(1).rsplit("\\", 1)[-1].lower()
             table[(m.group(2) or simple).lower()] = simple
         return table

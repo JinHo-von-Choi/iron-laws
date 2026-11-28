@@ -21,7 +21,7 @@ STDLIB_ROOTS = frozenset(
     "image index io iter log maps math mime net os path plugin reflect regexp runtime slices sort strconv strings sync syscall testing "
     "text time unicode unique unsafe weak".split()
 )
-MODULE_RE = re.compile(r"(?m)^\s*module\s+\"?([^\s\"]+)\"?")
+MODULE_RE = re.compile(r"(?m)^[ \t]*module\s+\"?([^\s\"]+)\"?")
 
 
 def build(index, sources: list[SourceFile]) -> None:

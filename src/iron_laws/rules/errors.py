@@ -33,12 +33,8 @@ BENIGN_PY_EXCEPTIONS = re.compile(
     r"\b(ImportError|ModuleNotFoundError|StopIteration|StopAsyncIteration|KeyboardInterrupt|CancelledError|queue\.Empty|Empty|BrokenPipeError|GeneratorExit)\b"
 )
 DEFAULT_VALUE_RE = re.compile(
-    r"^\s*(return|yield)?\s*(None|null|nil|false|False|true|True|0|-1|\"\"|''|\[\]|\{\}|undefined|\(\)|string\.Empty|default|new\s+\w+(<[^>]*>)?\(\s*\)|Array\.Empty<[^>]*>\(\)|Optional\.empty\(\)|Collections\.empty\w+\(\))\s*;?\s*$"
+    r"^\s*+(return|yield)?\s*+(None|null|nil|false|False|true|True|0|-1|\"\"|''|\[\]|\{\}|undefined|\(\)|string\.Empty|default|new\s+\w+(<[^>]*>)?\(\s*\)|Array\.Empty<[^>]*>\(\)|Optional\.empty\(\)|Collections\.empty\w+\(\))\s*;?\s*$"
 )
-CAUGHT_VAR_RE = {
-    "python": re.compile(r"\bas\s+(\w+)"),
-    "java": re.compile(r"\)\s*$|\(\s*(?:final\s+)?[\w.|<>\s]+?\s+(\w+)\s*\)"),
-}
 
 
 def caught_variable(src: SourceFile, handler: Node) -> str | None:
@@ -50,7 +46,8 @@ def caught_variable(src: SourceFile, handler: Node) -> str | None:
         m = re.search(r"catch\s*\(\s*(\w+)", header)
         return m.group(1) if m else None
     if src.lang in (Lang.JAVA, Lang.CSHARP, Lang.PHP):
-        m = re.search(r"\(\s*(?:final\s+)?[\w.|\\<>\s]+?\s+\$?(\w+)\s*\)\s*$", header.strip())
+        # 형식은 "낱말 + 공백" 덩어리를 하나씩 늘려 가며 받고, 남은 마지막 낱말을 변수로 본다. 덩어리끼리 겹치지 않아 백트래킹이 길이의 여러 제곱으로 늘지 않는다
+        m = re.search(r"\(\s*+(?:final\s++)?(?:[\w.|\\<>]++\s++)+?\$?(\w+)\s*+\)\s*+$", header.strip())
         if m:
             return m.group(1)
         m = re.search(r"\$(\w+)\s*\)\s*$", header.strip())
@@ -379,7 +376,7 @@ class BroadExceptionRule(BaseRule):
             if body is not None and has_throw(src, body):
                 continue
             if body is not None and records_failure(src, handler, body):
-                match = re.search(r"(\w+)\.append\(\s*Diagnostic\(", src.text_of(body))
+                match = re.search(r"(?<!\w)(\w+)\.append\(\s*+Diagnostic\(", src.text_of(body))
                 fn = enclosing_function(handler, src.lang)
                 if match and fn is not None and re.search(r"severity\s*=\s*['\"]error['\"]", src.text_of(body)):
                     name = match.group(1)
@@ -390,7 +387,7 @@ class BroadExceptionRule(BaseRule):
         if src.lang is Lang.JAVA and src.root is not None:
             for node in src.nodes:
                 if node.type == "throws":
-                    if re.search(r"\b(Exception|Throwable)\b", src.text_of(node)) and not re.search(r"\w+Exception", src.text_of(node).replace("Exception", "", 1)):
+                    if re.search(r"\b(Exception|Throwable)\b", src.text_of(node)) and not re.search(r"(?<!\w)\w+Exception", src.text_of(node).replace("Exception", "", 1)):
                         found.append(self.at_node(src, node, "메서드가 throws Exception/Throwable로 모든 예외를 위임합니다. 구체적인 예외를 선언하십시오.", confidence=Confidence.REVIEW))
         return found
 
@@ -401,7 +398,7 @@ NOT_FOUND_MSG = re.compile(
     r"\b(user|account|member|login\s*id|username)\s*(not\s*found|does\s*not\s*exist|not\s*exist|unknown)|no\s+such\s+user"
 )
 BAD_PASSWORD_MSG = re.compile(
-    r"(?i)(비밀번호|패스워드)\w*\s*(가|이|를)?\s*(틀|일치하지|불일치|잘못|맞지)|\b(wrong|invalid|incorrect|bad)\s+password|\bpassword\s+(mismatch|incorrect|is\s+wrong|does\s+not\s+match)"
+    r"(?i)(비밀번호|패스워드)\w*\s*+(가|이|를)?\s*+(틀|일치하지|불일치|잘못|맞지)|\b(wrong|invalid|incorrect|bad)\s+password|\bpassword\s+(mismatch|incorrect|is\s+wrong|does\s+not\s+match)"
 )
 STRING_TYPES = frozenset({"string", "string_literal", "template_string", "interpreted_string_literal", "raw_string_literal", "verbatim_string_literal", "encapsed_string"})
 
@@ -500,7 +497,7 @@ class AuthBypassRule(BaseRule):
     auth_fn = re.compile(
         r"(?i)^(is_?admin|is_?authenticated|is_?authorized|authenticate\w*|authorize\w*|verify_?token|check_?auth\w*|check_?permission\w*|has_?permission|has_?role|require_?auth\w*|requires?_?login|login_?required|ensure_?auth\w*|protect|is_?logged_?in|validate_?token|verify_?user|isAdmin)$"
     )
-    trivial_body = re.compile(r"^\s*\{?\s*(return\s+(True|true|1)\s*;?|next\(\)\s*;?|return\s+next\(\)\s*;?|pass|return\s*;?|\.\.\.)\s*\}?\s*$")
+    trivial_body = re.compile(r"^\s*+\{?\s*+(?:return\s++(?:True|true|1)|next\(\)|return\s++next\(\)|pass|return|\.\.\.)\s*+;?\s*+\}?\s*+$")
     permit_all = re.compile(r"anyRequest\(\)\s*\.permitAll\(\)|requestMatchers\(\s*\"/\*\*\"\s*\)\s*\.permitAll\(\)|antMatchers\(\s*\"/\*\*\"\s*\)\s*\.permitAll\(\)|AllowAnonymous\]\s*\n?\s*\[?ApiController")
 
     def check(self, src: SourceFile) -> list[Violation]:

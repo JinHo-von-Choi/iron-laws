@@ -37,9 +37,9 @@ def _aliases(src: SourceFile, ecosystem: str, package: str, symbols: list[str]) 
     if ecosystem == "PyPI" and src.lang is Lang.PYTHON:
         modules = {_python_module(package)} | {s.split(".", 1)[0] for s in symbols if "." in s}
         for module in sorted(re.escape(m) for m in modules):
-            for m in re.finditer(rf"(?m)^\s*import\s+({module}(?:\.\w+)*)(?:\s+as\s+(\w+))?", text):
+            for m in re.finditer(rf"(?m)^[ \t]*import\s+({module}(?:\.\w+)*)(?:\s+as\s+(\w+))?", text):
                 names.add(m.group(2) or m.group(1))
-            for m in re.finditer(rf"(?m)^\s*from\s+{module}(?:\.\w+)*\s+import\s+(.+)$", text):
+            for m in re.finditer(rf"(?m)^[ \t]*from\s+{module}(?:\.\w+)*\s+import\s+(.+)$", text):
                 for part in m.group(1).strip("()").split(","):
                     bits = part.strip().split(" as ")
                     if bits[0].strip():

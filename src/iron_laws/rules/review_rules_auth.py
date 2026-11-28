@@ -7,7 +7,7 @@
 import re
 
 from iron_laws.core.models import Confidence, IronLaw, Severity, Violation
-from iron_laws.engine.ast_tools import iter_calls
+from iron_laws.engine.ast_tools import bare_callee, iter_calls
 from iron_laws.engine.languages import JS_FAMILY, Lang
 from iron_laws.engine.project import ProjectContext
 from iron_laws.engine.source import SourceFile
@@ -16,11 +16,13 @@ from iron_laws.rules.base import BaseRule
 from iron_laws.rules.review_rules import _all_text, _line_of
 from iron_laws.standards import mois_ref
 
+# 파일 전체 텍스트에 도는 패턴이다. 줄 머리 들여쓰기는 [ \t]로 받아 빈 줄이 이어진 파일에서 줄마다 뒤쪽 공백 전체를 다시 훑지 않게 하고,
+# 수량자가 겹치지 않게(공백과 낱말이 번갈아 나오게) 써서 입력 길이에 비례하는 시간만 걸리게 한다
 LOGIN_PATTERNS = [
-    re.compile(r"(?m)^\s*(?:async\s+)?def\s+(login|signin|sign_in|authenticate_user|issue_token|create_token)\w*\s*\("),
+    re.compile(r"(?m)^[ \t]*+(?:async[ \t]++)?def[ \t]++(login|signin|sign_in|authenticate_user|issue_token|create_token)\w*+[ \t]*+\("),
     re.compile(r"""\.post\(\s*['"][^'"]*(login|signin|sign-in|auth/token)[^'"]*['"]"""),
-    re.compile(r"""@PostMapping\(\s*(?:value\s*=\s*)?\{?\s*["'][^"']*(login|signin|sign-in)[^"']*["']"""),
-    re.compile(r"(?m)^\s*(?:public|private|protected)\s+[\w<>\[\], ?]+\s+(login|signin|signIn)\w*\s*\("),
+    re.compile(r"""@PostMapping\(\s*+(?:value\s*+=\s*+)?\{?\s*+["'][^"']*(login|signin|sign-in)[^"']*["']"""),
+    re.compile(r"(?m)^[ \t]*+(?:public|private|protected)(?:[ \t]++[\w<>\[\],?]++)*?[ \t]++(login|signin|signIn)\w*+[ \t]*+\("),
     re.compile(r"""Route::post\(\s*['"][^'"]*login"""),
     re.compile(r"""(?:HandleFunc|POST|Post)\(\s*"[^"]*(login|signin)[^"]*\""""),
     re.compile(r"\[HttpPost[^\]]*\][^{;]*\b(Login|SignIn)\w*\s*\("),
@@ -38,9 +40,28 @@ FRAMEWORK_LIMITERS = re.compile(
     r"@RateLimiter\b|\bRateLimiter\.create\b|AddRateLimiter|UseRateLimiter|django_ratelimit|django-axes|\baxes\b|express-brute|@nestjs/throttler|ThrottlerModule"
 )
 LOGIN_ROUTE_TOKENS = frozenset({"login", "signin"})
+# 핸들러 이름에만 login이 있는 라우트가 자격 증명을 받는 근거: 비밀번호 입력, 인증 함수 호출
+CREDENTIAL_EVIDENCE = re.compile(r"(?i)passw|passwd|\bpwd|\bpw\b|passcode|\bpin\b|credential|\bauthenticate\w*\s*\(|\.(?:login|signIn|sign_in)\s*\(")
 CHECK_TOKENS = frozenset({"verify", "verification", "certify", "confirm", "check", "validate"})
 FACTOR_TOKENS = frozenset({"otp", "totp", "sms", "code", "mfa", "2fa", "auth", "certification", "phone"})
 ROUTE_LANGS = frozenset({Lang.PYTHON, Lang.JAVA, Lang.CSHARP, *JS_FAMILY})
+# 요청에서 오지 않는 Spring 핸들러 매개변수: 로그인한 사용자·응답·화면 모델처럼 프레임워크가 넣어 주는 값
+INJECTED_PARAM = re.compile(r"@(?:AuthenticationPrincipal|CurrentSecurityContext|Current\w*)\b")
+FRAMEWORK_PARAM_TYPES = frozenset({"Principal", "Authentication", "HttpServletResponse", "HttpSession", "Model", "ModelMap", "ModelAndView", "BindingResult", "Errors", "Locale", "RedirectAttributes", "SessionStatus"})
+
+
+def _takes_request_input(src: SourceFile, fn) -> bool:
+    """Java·Kotlin 핸들러가 요청 값을 받는 매개변수를 하나라도 갖는가. 다른 언어는 알 수 없으므로 받는다고 본다"""
+    params = fn.child_by_field_name("parameters") if src.lang in (Lang.JAVA, Lang.KOTLIN) else None
+    if params is None:
+        return True
+    for param in params.named_children:
+        text = src.text_of(param)
+        type_node = param.child_by_field_name("type")
+        type_name = src.text_of(type_node).rsplit(".", 1)[-1] if type_node is not None else ""
+        if not INJECTED_PARAM.search(text) and type_name not in FRAMEWORK_PARAM_TYPES:
+            return True
+    return False
 
 
 def _limited_route_kind(route) -> str | None:
@@ -71,7 +92,7 @@ def chain_text(src: SourceFile, node) -> str:
 
 
 class LoginRateLimitRule(BaseRule):
-    version = 2
+    version = 3  # 요청 값을 받지 않거나, 이름에만 login이 있고 자격 증명을 다루지 않는 라우트는 판정하지 않는다
     rule_id = "IL-532"
     name = "로그인 시도 제한(무차별 대입 방어) 부재"
     iron_law = IronLaw.LAW_1
@@ -79,6 +100,14 @@ class LoginRateLimitRule(BaseRule):
     gov_standard = mois_ref("2-16")
     plain = "로그인이나 인증번호 확인의 시도 횟수를 제한하지 않으면 공격자가 비밀번호·인증번호를 자동으로 수만 번 대입해 계정을 뚫을 수 있습니다."
     how_to_fix = "계정과 IP를 함께 기준으로 실패 횟수를 세어 일정 횟수를 넘으면 잠시 잠그거나 지연시키고(429), 실패 이력을 로그로 남기세요. 계정 단위만 제한하면 남의 계정을 일부러 잠가 버리는 공격에 쓰이므로 IP 기준과 함께 쓰세요. 인증번호는 번호마다 오입력 횟수를 제한하고 넘으면 폐기하세요."
+
+    def _guessable(self, src: SourceFile, route, chain: str) -> bool:
+        """로그인 라우트가 대입해 볼 입력을 받는가. 요청 값을 받지 않는 핸들러, 이름에만 login이 있고 자격 증명을 다루지 않는 핸들러는 아니다"""
+        from iron_laws.engine.routes import _tokens
+
+        if not _takes_request_input(src, route.node):
+            return False
+        return bool(set(_tokens(route.path)) & LOGIN_ROUTE_TOKENS) or bool(CREDENTIAL_EVIDENCE.search(chain))
 
     def check_project(self, project: ProjectContext) -> list[Violation]:
         text = _all_text(project)
@@ -91,7 +120,10 @@ class LoginRateLimitRule(BaseRule):
             src = by_path.get(route.file)
             if kind is None or src is None or route.node is None:
                 continue
-            if LIMIT_MARKERS.search(chain_text(src, route.node)):
+            chain = chain_text(src, route.node)
+            if LIMIT_MARKERS.search(chain):
+                continue
+            if kind == "login" and not self._guessable(src, route, chain):
                 continue
             what = "로그인 처리" if kind == "login" else "인증번호 확인"
             found.append(
@@ -131,10 +163,31 @@ CRITICAL_WORDS = (
 )
 CRITICAL_SINGLE = frozenset({"withdraw", "withdrawal", "payout", "transfer", "remit", "remittance", "settle", "settlement", "refund", "deposit", "bank", "role", "roles", "permission", "authority", "grant", "revoke", "privilege"})
 AUDIT_MARKERS = re.compile(r"(?i)\baudit\w*\s*[.(]|\bsecurityEvent|\bsecurity_?log|securityLogger|getLogger\(\s*[\"']security")
-SECURITY_HANDLERS = re.compile(r"\bimplements\s+[^{]*\b(AuthenticationFailureHandler|AccessDeniedHandler|AuthenticationEntryPoint)\b")
+SECURITY_HANDLERS = re.compile(r"\bimplements\s++[^{]*\b(AuthenticationFailureHandler|AccessDeniedHandler|AuthenticationEntryPoint)\b")
+
+
+# 중요 기능의 대상(사용자·비밀번호 등)을 실제로 바꾸는 코드의 동작 낱말
+CRITICAL_ACTIONS = frozenset({"save", "insert", "persist", "put", "set", "update", "send", "store", "write", "delete", "remove", "lock", "unlock", "create", "register", "add", "change", "reset", "modify"})
+SQL_WRITE = re.compile(r"(?is)\b(?:insert\s+into|update|delete\s+from)\s+[`\"\[]?([\w.]+)")
+
+
+def _does_critical_work(src: SourceFile, node, pairs) -> bool:
+    """핸들러가 중요 기능의 대상에 그 일을 하는가: 대상 낱말과 동작 낱말이 함께 든 호출(userRepository.save, createPasswordReset), 대상 표에 쓰는 SQL"""
+    from iron_laws.engine.routes import _tokens
+
+    targets = set().union(*(a for a, _b in pairs))
+    actions = CRITICAL_ACTIONS.union(*(b for _a, b in pairs))
+    for call in iter_calls(src):
+        if node.start_byte <= call.node.start_byte and call.node.end_byte <= node.end_byte:
+            tokens = set(_tokens(bare_callee(call.callee)))
+            if tokens & targets and tokens & actions:
+                return True
+    table_words = targets | {t + "s" for t in targets}
+    return any(set(_tokens(m.group(1))) & table_words for m in SQL_WRITE.finditer(src.text_of(node)))
 
 
 class AuditTrailRule(AiRule):
+    version = 2  # 기능 묶음 경로 아래의 로그인 확인처럼 이름 조합만 맞는 라우트는 핸들러 이름이나 코드로 확인한다
     rule_id = "AI-128"
     name = "중요 기능·보안 실패 처리에 감사 기록 없음"
     iron_law = IronLaw.LAW_3
@@ -150,21 +203,33 @@ class AuditTrailRule(AiRule):
         types = [re.escape(e) for e in (config.audit.event_types if config is not None else [])]
         return bool(types) and bool(re.search(r"\bpublish\w*\(\s*(?:new\s+)?(?:" + "|".join(types) + r")\b", text))
 
-    def _critical(self, route) -> bool:
+    def _critical(self, route, src: SourceFile) -> bool:
+        """중요 기능 라우트인가. 두 낱말 조합(비밀번호+변경 등)은 경로와 핸들러 이름이 함께 가리키거나, 코드가 그 일을 할 때만 인정한다.
+
+        경로 앞부분이 기능 묶음 이름(/PasswordReset/…)이면 그 아래 로그인 확인 라우트도 조합이 맞으므로, 핸들러 이름이나 코드로 확인한다.
+        """
         from iron_laws.engine.routes import _tokens
 
         extra = [re.compile(p) for p in (self.config.audit.critical_routes if self.config is not None else [])]
         if any(p.search(f"{route.path} {route.handler}") for p in extra):
             return True
-        words = set(_tokens(route.path)) | set(_tokens(route.handler))
-        return bool(words & CRITICAL_SINGLE) or any(words & a and words & b for a, b in CRITICAL_WORDS)
+        path_words, handler_words = set(_tokens(route.path)), set(_tokens(route.handler))
+        words = path_words | handler_words
+        if words & CRITICAL_SINGLE:
+            return True
+        pairs = [(a, b) for a, b in CRITICAL_WORDS if words & a and words & b]
+        if not pairs:
+            return False
+        if not handler_words or any(path_words & (a | b) and handler_words & (a | b) for a, b in pairs):
+            return True  # 이름 없는 핸들러(Express 콜백 등)는 경로로만 정한다
+        return _does_critical_work(src, route.node, pairs)
 
     def check_project(self, project: ProjectContext) -> list[Violation]:
         found: list[Violation] = []
         by_path = {f.path.as_posix(): f for f in project.source_files()}
         for route in project.routes():
             src = by_path.get(route.file)
-            if src is None or route.node is None or route.method == "GET" or not self._critical(route):
+            if src is None or route.node is None or route.method == "GET" or not self._critical(route, src):
                 continue
             if self._evidence(chain_text(src, route.node)):
                 continue

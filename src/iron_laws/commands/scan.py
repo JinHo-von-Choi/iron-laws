@@ -31,6 +31,7 @@ from iron_laws.commands.common import (
     ScanRequest,
     SearchParentsOpt,
     TriageOpt,
+    TrustedRefOpt,
     _build_scanner,
     _check_completion,
     _emit_report,
@@ -74,6 +75,7 @@ def check_command(
     require_signed_approvals: bool = RequireSignedOpt,
     build_manifest: str | None = BuildManifestOpt,
     require_full_coverage: bool = FullCoverageOpt,
+    trusted_ref: str | None = TrustedRefOpt,
     metrics: Path | None = MetricsOpt,
     max_unknown: float | None = MaxUnknownOpt,
     max_unverified: float | None = MaxUnverifiedOpt,
@@ -84,7 +86,7 @@ def check_command(
     """
     프로젝트의 보안 약점과 품질 결함을 신속 진단합니다. (CI/CD 적합)
     """
-    scanner = _build_scanner(ScanRequest(path, config=config, search_parents=search_parents, baseline=baseline, changed_since=changed_since, respect_gitignore=respect_gitignore, contract=contract, contract_mode=contract_mode, approvals=approvals, gates=_gates(max_unknown, max_unverified), package_index=package_index, max_wall_seconds=max_wall_seconds, allowed_signers=allowed_signers, require_signed_approvals=require_signed_approvals, build_manifest=build_manifest, require_full_coverage=require_full_coverage))
+    scanner = _build_scanner(ScanRequest(path, config=config, search_parents=search_parents, baseline=baseline, changed_since=changed_since, respect_gitignore=respect_gitignore, contract=contract, contract_mode=contract_mode, approvals=approvals, gates=_gates(max_unknown, max_unverified), package_index=package_index, max_wall_seconds=max_wall_seconds, allowed_signers=allowed_signers, require_signed_approvals=require_signed_approvals, build_manifest=build_manifest, require_full_coverage=require_full_coverage, trusted_ref=trusted_ref))
     if fail_on is not None:
         scanner.config.fail_on = fail_on
         scanner.fail_on_source = "명령행 옵션"
@@ -136,6 +138,7 @@ def audit_command(
     require_signed_approvals: bool = RequireSignedOpt,
     build_manifest: str | None = BuildManifestOpt,
     require_full_coverage: bool = FullCoverageOpt,
+    trusted_ref: str | None = TrustedRefOpt,
     metrics: Path | None = MetricsOpt,
     max_unknown: float | None = MaxUnknownOpt,
     max_unverified: float | None = MaxUnverifiedOpt,
@@ -153,7 +156,7 @@ def audit_command(
         if standard not in {p.id for p in all_packs()}:
             err.print(f"[bold red]기준 팩을 찾을 수 없습니다: {escape(standard)} (있는 팩: {', '.join(p.id for p in all_packs())})[/bold red]")
             raise typer.Exit(2)
-    scanner = _build_scanner(ScanRequest(path, config=config, search_parents=search_parents, baseline=baseline, changed_since=changed_since, respect_gitignore=respect_gitignore, contract=contract, contract_mode=contract_mode, approvals=approvals, gates=_gates(max_unknown, max_unverified), package_index=package_index, max_wall_seconds=max_wall_seconds, allowed_signers=allowed_signers, require_signed_approvals=require_signed_approvals, build_manifest=build_manifest, require_full_coverage=require_full_coverage))
+    scanner = _build_scanner(ScanRequest(path, config=config, search_parents=search_parents, baseline=baseline, changed_since=changed_since, respect_gitignore=respect_gitignore, contract=contract, contract_mode=contract_mode, approvals=approvals, gates=_gates(max_unknown, max_unverified), package_index=package_index, max_wall_seconds=max_wall_seconds, allowed_signers=allowed_signers, require_signed_approvals=require_signed_approvals, build_manifest=build_manifest, require_full_coverage=require_full_coverage, trusted_ref=trusted_ref))
     report = _timed_scan(scanner, metrics, "audit")
     if triage_model:
         from iron_laws.core.triage import TriageError, apply_triage

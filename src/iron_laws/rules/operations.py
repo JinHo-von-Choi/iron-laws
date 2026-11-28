@@ -32,7 +32,7 @@ MIGRATION_FILE_NAMES = frozenset({"alembic.ini", "flyway.conf", "knexfile.js", "
 HEALTH_PATH_RE = re.compile(r"(?i)/(?:health|healthz|healthcheck|ready|readyz|readiness|live|livez|liveness|ping)/?$")  # 마지막 경로 조각이 상태 확인 이름인 주소
 # 상태 확인 근거는 그 근거가 의미 있는 파일에서만 인정한다(예제·문서 YAML에 우연히 든 healthcheck:를 근거로 보지 않는다)
 HEALTH_EVIDENCE = (
-    (lambda f: f.kind == "docker" or f.path.name.startswith("Dockerfile"), re.compile(r"(?im)^\s*HEALTHCHECK\b")),
+    (lambda f: f.kind == "docker" or f.path.name.startswith("Dockerfile"), re.compile(r"(?im)^[ \t]*HEALTHCHECK\b")),
     (lambda f: f.kind == "compose" and _built_service_has_healthcheck(f.text), re.compile(r"healthcheck:")),
     (lambda f: f.kind == "yaml" and re.search(r"(?m)^kind:\s*(?:Deployment|StatefulSet|DaemonSet|Pod)\b", f.text) is not None, re.compile(r"\b(?:livenessProbe|readinessProbe):")),
     (lambda f: f.path.name in ("pom.xml", "build.gradle", "build.gradle.kts", "libs.versions.toml"), re.compile(r"spring-boot-starter-actuator")),

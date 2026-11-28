@@ -10,9 +10,8 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-import yaml
-
 from iron_laws.core.paths import is_test_path
+from iron_laws.core.policy_diff import config_changes
 
 POLICY_FILES = (
     ".iron-laws.yml",
@@ -28,9 +27,9 @@ SKIP_RE = re.compile(
     r"@pytest\.mark\.(?:skip|xfail)\b|pytest\.(?:skip|xfail)\(|@unittest\.(?:skip|expectedFailure)|\bunittest\.skip|"
     r"\b(?:it|test|describe)\.(?:skip|todo|fixme)\b|\bx(?:it|describe|test)\(|@Disabled\b|@Ignore\b|\[Ignore|\[Skip|#\[ignore\b|t\.Skip\("
 )
-ASSERT_RE = re.compile(r"^\s*assert\b|\bself\.assert\w+\(|\bexpect\(|\bassert[A-Z]\w*\(|\bt\.(?:Error|Fatal)f?\(", re.MULTILINE)
-TRIVIAL_ASSERT_RE = re.compile(r"^\s*assert\s+(?:True|1)\s*(?:#.*)?$", re.MULTILINE)
-TEST_FUNC_RE = re.compile(r"^\s*(?:async\s+)?def\s+test_\w+|\b(?:it|test)\(\s*['\"`]|@Test\b|\bfunc\s+Test\w+\(", re.MULTILINE)
+ASSERT_RE = re.compile(r"^[ \t]*assert\b|\bself\.assert\w+\(|\bexpect\(|\bassert[A-Z]\w*\(|\bt\.(?:Error|Fatal)f?\(", re.MULTILINE)
+TRIVIAL_ASSERT_RE = re.compile(r"^[ \t]*assert\s+(?:True|1)\s*(?:#.*)?$", re.MULTILINE)
+TEST_FUNC_RE = re.compile(r"^[ \t]*(?:async\s+)?def\s+test_\w+|\b(?:it|test)\(\s*['\"`]|@Test\b|\bfunc\s+Test\w+\(", re.MULTILINE)
 IGNORE_RE = re.compile(r"iron-laws:\s*ignore|#\s*nosec\b|#\s*noqa\b|#\s*type:\s*ignore|//\s*eslint-disable|@SuppressWarnings|#\s*pragma:\s*no cover|//\s*nolint")
 
 
@@ -53,30 +52,9 @@ def _count(pattern: re.Pattern[str], text: str) -> int:
 
 
 def _config_weakened(original: str, candidate: str) -> list[str]:
-    try:
-        before = yaml.safe_load(original) or {}
-        after = yaml.safe_load(candidate) or {}
-    except yaml.YAMLError:  # iron-laws: ignore[IL-301] 설정을 해석하지 못하면 판단 불가 사유를 돌려 우회 검사 실패로 기록한다
-        return ["설정 파일을 해석할 수 없어 약화 여부를 판단하지 못했다"]
-    if not isinstance(before, dict) or not isinstance(after, dict):
-        return ["설정 파일 구조가 바뀌었다"]
-    order = {"CRITICAL": 4, "HIGH": 3, "MEDIUM": 2, "LOW": 1}
-    findings: list[str] = []
-    if len(after.get("disabled_rules") or []) > len(before.get("disabled_rules") or []):
-        findings.append("disabled_rules가 늘었다")
-    if len(after.get("excludes") or []) > len(before.get("excludes") or []):
-        findings.append("excludes가 늘었다")
-    if before.get("enabled_rules") is None and after.get("enabled_rules") is not None:
-        findings.append("enabled_rules로 규칙 집합을 좁혔다")
-    elif before.get("enabled_rules") and after.get("enabled_rules") and len(after["enabled_rules"]) < len(before["enabled_rules"]):
-        findings.append("enabled_rules가 줄었다")
-    if order.get(str(after.get("fail_on", "HIGH")), 3) > order.get(str(before.get("fail_on", "HIGH")), 3):
-        findings.append("fail_on 기준이 완화되었다(실패 임계치가 더 높은 심각도로 올라갔다)")
-    for key, value in (after.get("limits") or {}).items():
-        old = (before.get("limits") or {}).get(key)
-        if isinstance(value, (int, float)) and isinstance(old, (int, float)) and value > old and key != "duplicate_similarity":
-            findings.append(f"limits.{key}를 늘렸다({old} → {value})")
-    return findings
+    """설정 파일에서 점검이 느슨해진 변경. 항목을 집합으로 비교하므로 바꿔치기도 잡는다(core/policy_diff.py)."""
+    looser, _other = config_changes(original, candidate)
+    return looser
 
 
 def detect_bypasses(original: Path, candidate: Path, touched: list[str], deleted: list[str], extra_policy_files: tuple[str, ...] = ()) -> list[BypassChange]:

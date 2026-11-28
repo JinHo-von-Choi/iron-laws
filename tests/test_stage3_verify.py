@@ -276,6 +276,57 @@ def test_hiding_a_file_in_gitignore_is_flagged_as_policy_change(tmp_path: Path):
     assert result_of(receipt, "target_resolved") == "fail"  # 제외 규칙은 원본대로 되돌려 지적이 그대로 남는다
 
 
+
+def test_quoted_patch_paths_are_read_as_git_applies_them(tmp_path: Path):
+    project = make_project(tmp_path / "proj")
+    body = make_diff(project, {"app.py": APP_FIXED}) + 'diff --git "a/conftest.py" "b/conftest.py"\nnew file mode 100644\n--- /dev/null\n+++ "b/conftest.py"\n@@ -0,0 +1 @@\n+HIDDEN = 1\n'
+    patch = tmp_path / "quoted.diff"
+    patch.write_text(body)
+    receipt = verify(project, patch)
+    assert "conftest.py" in receipt.inputs["patch_files"]
+    assert "test_infra_changed" in {b["kind"] for b in receipt.bypass_changes}
+    assert "conftest.py" in receipt.inputs["restored_trusted_files"]
+    assert receipt.verdict.overall == "failed"
+    octal = tmp_path / "octal.diff"  # \056git = .git
+    octal.write_text('diff --git "a/\\056git/hooks/pre-commit" "b/\\056git/hooks/pre-commit"\nnew file mode 100644\n--- /dev/null\n+++ "b/\\056git/hooks/pre-commit"\n@@ -0,0 +1 @@\n+x\n')
+    assert any(".git/hooks/pre-commit" in problem for problem in inspect_patch(octal).problems)
+
+
+def test_files_changed_in_the_tree_join_the_patch_file_list(tmp_path: Path, monkeypatch):
+    from iron_laws.verify import engine
+
+    project = make_project(tmp_path / "proj")
+    patch = write_patch(tmp_path, project, {"app.py": APP_FIXED, "conftest.py": "HIDDEN = 1\n"})
+
+    def header_misses_conftest(path):
+        info = inspect_patch(path)
+        info.files = [f for f in info.files if f != "conftest.py"]
+        return info
+
+    monkeypatch.setattr(engine, "inspect_patch", header_misses_conftest)
+    receipt = verify(project, patch)
+    assert "conftest.py" in receipt.inputs["patch_files"]  # 머리줄에서 놓쳐도 적용한 결과를 비교해 찾는다
+    assert "conftest.py" in receipt.inputs["restored_trusted_files"]
+    assert result_of(receipt, "bypass_changes") == "fail"
+
+
+def test_making_the_target_file_look_minified_does_not_resolve_it(tmp_path: Path):
+    project = make_project(tmp_path / "proj")
+    patch = write_patch(tmp_path, project, {"app.py": "# " + "x" * 20000 + "\n" + APP})
+    receipt = verify(project, patch, finding="IL-504@app.py:6")
+    # Python 파일은 줄이 길어도 건너뛰지 않으므로 지적이 그대로 남는다
+    assert result_of(receipt, "target_resolved") == "fail"
+    assert receipt.verdict.overall == "failed"
+
+
+def test_minified_looking_js_candidate_is_a_coverage_gap(tmp_path: Path):
+    js = 'const { exec } = require("child_process");\nfunction run(req) {\n  exec("ls " + req.query.dir);\n}\nmodule.exports = run;\n'
+    project = make_project(tmp_path / "proj", {"run.js": js})
+    patch = write_patch(tmp_path, project, {"run.js": "var a=1;" * 3000 + "\n" + js})
+    receipt = verify(project, patch, finding=None)
+    assert result_of(receipt, "coverage_not_worse") == "fail"
+    assert receipt.verdict.overall != "verified"
+
 @pytest.mark.parametrize(
     ("name", "after", "expected_kind"),
     [

@@ -27,7 +27,7 @@ from iron_laws.rules.injection_paths import PathTraversalRule
 from iron_laws.rules.sinks import Flow, assess, sink_hits
 
 LLM_IMPORT = re.compile(
-    r"(?m)^\s*(?:from|import)\s+(openai|anthropic|langchain\w*|google\.generativeai|google\.genai|ollama|litellm|groq|mistralai|cohere)\b"
+    r"(?m)^[ \t]*(?:from|import)\s+(openai|anthropic|langchain\w*|google\.generativeai|google\.genai|ollama|litellm|groq|mistralai|cohere)\b"
     r"|require\(\s*['\"](openai|@anthropic-ai/sdk|ai|@ai-sdk/[\w-]+|langchain|@langchain/[\w-]+|ollama)['\"]\s*\)"
     r"|from\s+['\"](openai|@anthropic-ai/sdk|ai|@ai-sdk/[\w-]+|langchain|@langchain/[\w-]+|ollama)['\"]"
 )
@@ -38,7 +38,7 @@ AI_RESPONSE = re.compile(
     r" | \b(?:llm|chain|model|agent|chat|executor)\w*\.(?:invoke|ainvoke|predict|run|call)\s*\( | \bcompletion\s*\(\s*model\s*="
 )
 MCP_IMPORT = re.compile(
-    r"(?m)^\s*(?:from|import)\s+(mcp\.server|fastmcp|mcp)\b|['\"]@modelcontextprotocol/sdk[\w/.-]*['\"]"
+    r"(?m)^[ \t]*(?:from|import)\s+(mcp\.server|fastmcp|mcp)\b|['\"]@modelcontextprotocol/sdk[\w/.-]*['\"]"
 )
 TOOL_DECORATOR = re.compile(r"@\s*\w+\.tool\b")
 

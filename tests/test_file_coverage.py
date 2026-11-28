@@ -13,7 +13,7 @@ import pytest
 from typer.testing import CliRunner
 
 from iron_laws.cli import app
-from iron_laws.core.build_manifest import classify
+from iron_laws.core.build_manifest import _tool, classify
 from iron_laws.core.scanner import AuditScanner
 from iron_laws.evidence.verifier import verify_report
 from iron_laws.reporters.markdown import generate_markdown_report
@@ -34,7 +34,8 @@ def repo(tmp_path: Path) -> Path:
     for rel, text in files.items():
         (root / rel).parent.mkdir(parents=True, exist_ok=True)
         (root / rel).write_text(text, encoding="utf-8")
-    (root / "big.py").write_text("x = 1\n" * 400_000, encoding="utf-8")
+    # 크기 한도를 넘은 자료 파일은 사유 있는 건너뜀이다(원본 코드 파일이면 점검 공백이 된다: test_self_hardening)
+    (root / "big.json").write_text('{"x": 1}\n' * 300_000, encoding="utf-8")
     for args in (["init", "-q"], ["add", "-A", "-f"], ["-c", "user.email=t@e", "-c", "user.name=t", "commit", "-q", "-m", "init"]):
         subprocess.run(["git", "-C", str(root), *args], check=True)
     (root / "gone.py").unlink()
@@ -122,3 +123,14 @@ def test_cli_require_full_coverage_exit_code(tmp_path: Path):
     root = repo(tmp_path)
     assert cli.invoke(app, ["check", str(root), "--build-manifest", "git", "--require-full-coverage", "--fail-on", "CRITICAL"]).exit_code in (0, 1)
     assert cli.invoke(app, ["check", str(root), "--build-manifest", "nope", "--require-full-coverage"]).exit_code == 2
+
+
+def test_git_and_go_are_not_taken_from_the_scanned_project(tmp_path: Path):
+    bin_dir = tmp_path / "node_modules" / ".bin"
+    bin_dir.mkdir(parents=True)
+    for name in ("git", "go", "tsc"):
+        (bin_dir / name).write_text("#!/bin/sh\nexit 0\n")
+    for name in ("git", "go"):
+        if shutil.which(name):
+            assert _tool(name, tmp_path) == shutil.which(name)  # 점검 대상이 넣어 둔 실행 파일을 쓰지 않는다
+    assert _tool("tsc", tmp_path) == str(bin_dir / "tsc")  # tsc는 프로젝트에 설치한 컴파일러를 쓴다

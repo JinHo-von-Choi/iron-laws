@@ -131,7 +131,7 @@ class PythonTypingRule(TypeRule):
                     line = int(names[0].split(":")[1])
                     found.append(self.at_line(src, line, f"프로젝트는 타입 힌트를 쓰는데 이 파일의 함수 {len(names)}개에는 타입 표기가 없습니다 ({', '.join(n.split(':')[0] for n in names[:4])} …).", severity=Severity.LOW, confidence=Confidence.REVIEW))
         for src in project.files:
-            if src.kind in ("toml", "properties") and re.search(r"(?m)^\s*ignore_errors\s*=\s*true|^\s*disallow_untyped_defs\s*=\s*false", src.code_text):
+            if src.kind in ("toml", "properties") and re.search(r"(?m)^[ \t]*ignore_errors\s*=\s*true|^[ \t]*disallow_untyped_defs\s*=\s*false", src.code_text):
                 idx = next(i for i, text_line in enumerate(src.code_lines, start=1) if re.search(r"ignore_errors\s*=\s*true|disallow_untyped_defs\s*=\s*false", text_line))
                 found.append(self.at_line(src, idx, "mypy 설정에서 오류 무시 또는 타입 없는 함수 허용이 켜져 있습니다.", severity=Severity.MEDIUM))
         return found

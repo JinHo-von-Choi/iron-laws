@@ -43,7 +43,7 @@ SQL_TEXT_RE = re.compile(
 )
 
 
-DDL_TEXT_RE = re.compile(r"(?is)\s*(drop|alter|create|truncate|comment\s+on|grant|revoke|set\s+search_path|vacuum|analyze|reindex)\b")
+DDL_TEXT_RE = re.compile(r"(?is)(?<!\s)\s*+(drop|alter|create|truncate|comment\s+on|grant|revoke|set\s+search_path|vacuum|analyze|reindex)\b")
 
 
 LDAP_TEXT_RE = re.compile(r"\([&|!]?\w+\s*[=~<>]")

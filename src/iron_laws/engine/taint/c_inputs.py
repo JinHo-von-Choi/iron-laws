@@ -28,8 +28,8 @@ COPY_FUNCTIONS: dict[str, tuple[int, tuple[int, ...]]] = {
     "sprintf": (0, (2, 3, 4, 5, 6)), "snprintf": (0, (3, 4, 5, 6, 7)), "swprintf": (0, (3, 4, 5, 6, 7)),
 }
 RETURNS_INPUT = frozenset({"getenv", "secure_getenv", "_wgetenv", "_wgetenv_s"})
-_INCLUDE_RE = re.compile(r'^\s*#\s*include\s+"([^"]+)"', re.MULTILINE)
-_DEFINE_RE = re.compile(r"^\s*#\s*define\s+([A-Za-z_]\w*)[ \t]+([^\n]*?)\s*$", re.MULTILINE)
+_INCLUDE_RE = re.compile(r'^[ \t]*#\s*include\s+"([^"]+)"', re.MULTILINE)
+_DEFINE_RE = re.compile(r"^[ \t]*#\s*define\s+([A-Za-z_]\w*)[ \t]+([^\n]*?)\s*$", re.MULTILINE)
 
 
 def _header_macros(path: Path, seen: set[Path]) -> dict[str, set[str]]:

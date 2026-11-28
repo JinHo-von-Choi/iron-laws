@@ -12,6 +12,7 @@ from dataclasses import asdict, dataclass, field
 from typing import Any
 
 from iron_laws.core.approvals import ApprovalStatusRow
+from iron_laws.core.display import display_text, md_inline
 from iron_laws.core.models import AuditReport, CoverageLedger
 
 DECISION_OF_STATUS = {
@@ -210,7 +211,7 @@ def render_markdown(bundle: ReviewBundle) -> str:
                  + (f" · 철회 {counts['revoked']}" if counts["revoked"] else ""))
     lines += ["", "## 바뀐 전제", ""]
     if bundle.changed_premises:
-        lines += [f"- [{c['kind']}] {c['subject']} — {c['detail']}" for c in bundle.changed_premises]
+        lines += [f"- [{c['kind']}] {display_text(c['subject'])} — {display_text(c['detail'])}" for c in bundle.changed_premises]
     else:
         lines.append("- 확인된 변경 없음")
     lines += ["", "## 기존 승인", ""]
@@ -221,7 +222,7 @@ def render_markdown(bundle: ReviewBundle) -> str:
         lines.append(f"### {DECISION_LABEL[decision]} ({len(items)})")
         lines.append("")
         for a in items:
-            lines.append(f"- **{a.approval_id}** {a.rule_id} `{a.location}`")
+            lines.append(f"- **{a.approval_id}** {a.rule_id} {md_inline(a.location)}")
             for reason in a.why_changed:
                 lines.append(f"  - 이유: {reason}")
             for reason in a.why_kept:
@@ -232,9 +233,9 @@ def render_markdown(bundle: ReviewBundle) -> str:
             lines.append(f"  - 근거 ID: 승인 `{ev['approval_id']}` · 지적 `{ev['finding_id'] or '-'}` · 지문 `{ev['approved_fingerprint']}`" + (f" · 검증 기록 `{ev['receipt_digest']}`" if ev.get("receipt_digest") else ""))
         lines.append("")
     lines += ["## 필수 행동", ""]
-    lines += [f"- [{a['kind']}] {a['text']}" for a in bundle.actions] or ["- 없음"]
+    lines += [f"- [{a['kind']}] {display_text(a['text'])}" for a in bundle.actions] or ["- 없음"]
     lines += ["", "## 남은 공백", ""]
-    lines += [f"- [{g['kind']}] {g['text']}" for g in bundle.gaps] or ["- 없음"]
+    lines += [f"- [{g['kind']}] {display_text(g['text'])}" for g in bundle.gaps] or ["- 없음"]
     lines += ["", "## 재현 정보", ""]
     r = bundle.reproduction
     lines += [

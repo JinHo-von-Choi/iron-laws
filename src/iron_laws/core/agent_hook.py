@@ -20,6 +20,8 @@ import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from iron_laws.core.display import UNTRUSTED_NOTE, display_text
+from iron_laws.core.git_safe import run_git
 from iron_laws.core.models import Severity, Violation
 
 logger = logging.getLogger(__name__)
@@ -160,9 +162,10 @@ def project_root(target: Path, cwd: Path | None = None) -> Path:
     return folder
 
 
-def _scan_in_project(target: Path, cwd: Path | None) -> tuple[list[Violation], str | None]:
+def _scan_in_project(target: Path, cwd: Path | None) -> tuple[list[Violation], str | None, list[str]]:
     """파일 하나를 그 파일이 속한 프로젝트의 설정·기준선·상대 경로로 점검한다. 설정에서 제외한 파일이면 빈 결과다.
-    기준선이 있으면 기준선에 없던 지적과 다시 볼 지적만 돌려준다. 함께 돌려주는 값은 그 프로젝트 설정의 단계(stage)다."""
+    기준선이 있으면 기준선에 없던 지적과 다시 볼 지적만 돌려준다. 함께 돌려주는 값은 그 프로젝트 설정의 단계(stage)와
+    점검하지 못한 사유(오류 진단)다. 사유가 있으면 지적이 없어도 안전하다는 뜻이 아니다."""
     from iron_laws.core.baseline import load_baseline
     from iron_laws.core.config import ConfigError, load_config
     from iron_laws.core.scanner import AuditScanner
@@ -171,7 +174,7 @@ def _scan_in_project(target: Path, cwd: Path | None) -> tuple[list[Violation], s
     config, _source = load_config(root)
     rel = target.resolve().relative_to(root)
     if AuditScanner(root, config=config.model_copy(deep=True))._matching_exclude(target.resolve()) is not None:
-        return [], config.stage
+        return [], config.stage, []
     baseline_path = root / BASELINE_NAME
     baseline = None
     if baseline_path.is_file():
@@ -181,21 +184,26 @@ def _scan_in_project(target: Path, cwd: Path | None) -> tuple[list[Violation], s
             logger.debug("기준선을 읽지 못해 기준선 없이 점검합니다: %s", exc)
     scanner = AuditScanner(target, config=config, baseline=baseline)
     scanner.single_file_rel = rel
-    violations = scanner.scan().violations
+    report = scanner.scan()
+    violations = report.violations
     if baseline is not None:
         violations = [v for v in violations if v.baseline_status is None or v.baseline_status.value in ("new", "review")]
-    return violations, config.stage
+    gaps = [d.message for d in report.diagnostics if d.severity == "error"]
+    return violations, config.stage, gaps
 
 
-def blocking_findings(files: list[Path], threshold: Severity, cwd: Path | None = None) -> list[tuple[Path, Violation]]:
-    """막을 지적. 프로젝트 설정에 단계(stage)가 있으면 단계 정책으로, 없으면 threshold 이상 심각도로 정한다(core/gating.py)"""
+def blocking_findings(files: list[Path], threshold: Severity, cwd: Path | None = None, gaps: list[tuple[Path, str]] | None = None) -> list[tuple[Path, Violation]]:
+    """막을 지적. 프로젝트 설정에 단계(stage)가 있으면 단계 정책으로, 없으면 threshold 이상 심각도로 정한다(core/gating.py)
+    gaps를 주면 점검하지 못한 파일과 사유를 거기에 더한다."""
     from iron_laws.core.gating import blocks, stage_policy
 
     found: list[tuple[Path, Violation]] = []
     for target in files:
         if not target.is_file():
             continue
-        violations, stage = _scan_in_project(target, cwd)
+        violations, stage, reasons = _scan_in_project(target, cwd)
+        if gaps is not None:
+            gaps.extend((target, reason) for reason in reasons)
         policy = stage_policy(stage, threshold.value)
         found.extend((target, v) for v in violations if blocks(v.rule_id, v.severity.value, v.confidence.value, v.layer.value, policy, threshold.value, v.tags))
     return found
@@ -299,12 +307,19 @@ def structure_findings(files: list[Path], threshold: Severity, cwd: Path | None)
     return found
 
 
+def gap_text(gaps: list[tuple[Path, str]], limit: int) -> str:
+    """점검하지 못한 파일. 지적이 없다는 결과로 보이지 않게 따로 알린다."""
+    lines = [f"오철칙: 파일 {len({p for p, _ in gaps})}개를 점검하지 못했습니다. 지적이 없다는 뜻이 아닙니다."]
+    lines += [f"- {display_text(p.name)}: {display_text(reason)}" for p, reason in gaps[:limit]]
+    return "\n".join(lines) + "\n"
+
+
 def feedback_text(found: list[tuple[Path, Violation]], threshold: Severity, limit: int, action: str) -> str:
-    names = sorted({target.name for target, _ in found})
+    names = sorted({display_text(target.name) for target, _ in found})
     label = names[0] if len(names) == 1 else f"{names[0]} 외 {len(names) - 1}개 파일"
-    lines = [f"오철칙: {label}에 {threshold.value} 이상 지적 {len(found)}건이 있습니다. {action}"]
+    lines = [f"오철칙: {label}에 {threshold.value} 이상 지적 {len(found)}건이 있습니다. {action}", UNTRUSTED_NOTE]
     for _, v in found[:limit]:
-        lines.append(f"- {v.rule_id} {v.severity.value} {v.file_path.as_posix()}:{v.line_number} {v.message}")
+        lines.append(f"- {v.rule_id} {v.severity.value} {display_text(v.file_path.as_posix())}:{v.line_number} {display_text(v.message)}")
         if v.how_to_fix:
             lines.append(f"  고치는 방법: {v.how_to_fix}")
     return "\n".join(lines) + "\n"
@@ -368,8 +383,10 @@ def handle(agent: str, payload: dict, threshold: Severity, limit: int, forced: s
         if event.continuing:
             return HookResult()
         recorded = recorded_files(agent, event.session)[-50:]
-        found = blocking_findings(recorded, threshold, event.cwd) + structure_findings(recorded, threshold, event.cwd)
+        gaps: list[tuple[Path, str]] = []
+        found = blocking_findings(recorded, threshold, event.cwd, gaps) + structure_findings(recorded, threshold, event.cwd)
         parts = [feedback_text(found, threshold, limit, "끝내기 전에 고치십시오.")] if found else []
+        parts += [gap_text(gaps, limit)] if gaps else []
         if agent == "cursor":  # 편집 직후에 알릴 수 없었으므로 새 중복도 종료 때 알린다
             notes = duplicate_notes(agent, event.session, recorded, threshold, event.cwd)
             parts += [notes] if notes else []
@@ -389,10 +406,13 @@ def handle(agent: str, payload: dict, threshold: Severity, limit: int, forced: s
         return HookResult()  # afterFileEdit는 응답을 에이전트에 전달하지 못한다. stop에서 알린다
     root, globs = protected_globs(event.cwd)
     touched = [f for f in files if is_protected(f, root, globs)]
-    found = blocking_findings(files, threshold, event.cwd)
+    gaps: list[tuple[Path, str]] = []
+    found = blocking_findings(files, threshold, event.cwd, gaps)
     parts = [protected_notice(touched, root)] if touched else []
     if found:
         parts.append(feedback_text(found, threshold, limit, "고친 뒤 다시 저장하십시오."))
+    if gaps:
+        parts.append(gap_text(gaps, limit))
     notes = duplicate_notes(agent, event.session, files, threshold, event.cwd)
     if notes:
         parts.append(notes)
@@ -404,7 +424,7 @@ def handle(agent: str, payload: dict, threshold: Severity, limit: int, forced: s
 def _head_text(root: Path, rel: str) -> str | None:
     """git에 올라간 마지막 커밋의 파일 내용. git이 없거나 추적하지 않는 파일이면 None."""
     try:
-        done = subprocess.run(["git", "-C", str(root), "show", f"HEAD:./{rel}"], capture_output=True, text=True, timeout=10, check=False)
+        done = run_git(["show", f"HEAD:./{rel}"], root, text=True, timeout=10)
     except (OSError, subprocess.SubprocessError) as exc:
         logger.debug("git show를 실행하지 못했습니다: %s", exc)
         return None

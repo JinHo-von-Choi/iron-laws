@@ -110,7 +110,14 @@ LOG_CALL_RE = re.compile(
     | \bcapture(Exception|Message)\b | \bwarnings\.warn | \btraceback\. | \bsys\.stderr
     | \bsend_?error | \breport(Error|Exception)\b | \bnotify\w* | \bLog\.(d|e|i|w|v)\b)""",
 )
-PACKAGE_PREFIX_RE = re.compile(r"(?:\b[a-z_][a-z0-9_]*\s*\.\s*)+(?=[A-Z])")
+# 소문자 이름 사슬(java.util.)을 끝까지 한 번에 받는다. 뒤에 대문자 형식 이름이 올 때만 지운다(strip_package_prefix).
+# 사슬 중간마다 다시 시작하면 긴 사슬에서 시간이 길이의 제곱으로 는다
+PACKAGE_CHAIN_RE = re.compile(r"\b(?:[a-z_][a-z0-9_]*+\s*+\.\s*+)++")
+
+
+def strip_package_prefix(text: str) -> str:
+    """`java.util.List`처럼 대문자 형식 이름 앞에 붙은 소문자 패키지 경로를 지운다."""
+    return PACKAGE_CHAIN_RE.sub(lambda m: "" if text[m.end() : m.end() + 1].isupper() and text[m.end()].isascii() else m.group(0), text)
 LOG_MACRO_RE = re.compile(r"""\b(e?println|error|warn|info|debug|trace|panic|log|dbg|eprint)!""")
 
 
@@ -193,7 +200,7 @@ def _callee_text(src: SourceFile, node: Node) -> str:
     if t == "method_invocation":
         obj = node.child_by_field_name("object")
         name = node.child_by_field_name("name")
-        object_text = PACKAGE_PREFIX_RE.sub("", src.text_of(obj)) if obj is not None else ""
+        object_text = strip_package_prefix(src.text_of(obj)) if obj is not None else ""
         prefix = f"{object_text}." if obj is not None else ""
         return prefix + (src.text_of(name) if name is not None else "")
     if t in ("member_call_expression", "scoped_call_expression"):
@@ -212,7 +219,7 @@ def _callee_text(src: SourceFile, node: Node) -> str:
             return "new"
         type_text = src.text_of(type_node)
         if src.lang in (Lang.JAVA, Lang.CSHARP):
-            type_text = PACKAGE_PREFIX_RE.sub("", type_text)
+            type_text = strip_package_prefix(type_text)
         return f"new {type_text}"
     if t == "macro_invocation":
         macro = node.child_by_field_name("macro")
@@ -521,3 +528,11 @@ def call_index(src: SourceFile) -> CallIndex:
                 node = node.parent
         return result
     return src.memo('call_index', build)
+
+
+def bare_callee(callee: str) -> str:
+    """연쇄 호출의 대상에서 인자를 뺀 이름. failed(this).feedbackArgs("x").build → failed.feedbackArgs.build"""
+    previous = None
+    while previous != callee:
+        previous, callee = callee, re.sub(r"\([^()]*\)", "", callee)
+    return callee

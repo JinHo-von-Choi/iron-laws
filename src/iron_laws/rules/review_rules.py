@@ -197,8 +197,8 @@ ADMIN_ROLES = {"admin", "administrator", "root", "superadmin", "superuser", "sys
 ROLE_PATTERNS = [
     re.compile(r"""hasRole\(\s*['"](?:ROLE_)?(\w+)['"]"""),
     re.compile(r"""hasAnyRole\(([^)]*)\)"""),
-    re.compile(r"""@Secured\(\s*\{?\s*['"](?:ROLE_)?(\w+)"""),
-    re.compile(r"""@RolesAllowed\(\s*\{?\s*['"](\w+)"""),
+    re.compile(r"""@Secured\(\s*+\{?\s*+['"](?:ROLE_)?(\w+)"""),
+    re.compile(r"""@RolesAllowed\(\s*+\{?\s*+['"](\w+)"""),
     re.compile(r"""\[Authorize\([^)]*Roles\s*=\s*"([^"]+)\""""),
     re.compile(r"""\brole\w*\s*(?:===?|==)\s*['"](\w+)['"]"""),
     re.compile(r"""has_role\(\s*['"](\w+)['"]"""),

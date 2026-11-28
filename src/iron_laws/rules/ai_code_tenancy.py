@@ -36,8 +36,13 @@ from iron_laws.rules.guards import (
 )
 
 STATE_CHANGE_CALL = re.compile(r"(?i)^(?:delete|remove|approve|cancel|switch|change|update|modify|reset|withdraw|transfer|insert|save|create|register|regist|grant|revoke|assign)\w*")
+# 메모리 안에서 값만 계산하는 객체. 이름이 create·update여도 저장된 상태를 바꾸지 않는다(URI.create, MessageDigest.update)
+LOCAL_COMPUTE_TYPES = frozenset({
+    "URI", "URL", "UriComponentsBuilder", "ServletUriComponentsBuilder", "MessageDigest", "Mac", "Cipher", "Signature",
+    "StringBuilder", "StringBuffer", "Checksum", "CRC32", "Adler32", "Hasher", "Hashing", "DigestUtils", "Base64",
+})
 READ_ONLY_HINT = re.compile(r"(?i)view|hit|read|count|access|visit|log|history|cache|lastlogin|stat|touch")
-LIMIT_BINDING = re.compile(r"(?i)\b(?:limit|rownum\s*<=?|fetch\s+first|top|offset\s+\S+\s+rows\s+fetch\s+next)\s*\(?\s*#\{\s*(\w+)")
+LIMIT_BINDING = re.compile(r"(?i)\b(?:limit|rownum\s*<=?|fetch\s+first|top|offset\s+\S+\s+rows\s+fetch\s+next)\s*+\(?\s*+#\{\s*+(\w+)")
 LIMIT_METHODS = frozenset({"limit", "setMaxResults", "take", "setFetchSize", "paginate"})
 BOUND_CALL = re.compile(r"\bMath\.min\b|\bmin\s*\(|\bclamp\b|\bcoerceAtMost\b|\bMIN\s*\(")
 
@@ -50,7 +55,20 @@ def _calls_in(src: SourceFile, scope: Node) -> list[Call]:
     return [c for c in iter_calls(src) if _inside(c.node, scope)]
 
 
+def _receiver_type(text: str, callee: str) -> str | None:
+    """호출 대상의 형식 이름. 형식 이름으로 부른 정적 호출이면 그 이름, 지역 변수면 선언·대입에서 찾은 형식"""
+    receiver = callee.rsplit(".", 1)[0]
+    if re.fullmatch(r"[A-Z]\w*", receiver):
+        return receiver
+    if not re.fullmatch(r"[a-z_]\w*", receiver):
+        return None
+    name = re.escape(receiver)
+    m = re.search(rf"\b([A-Z]\w*)(?:<[^<>]*>)?\s+{name}\s*[=;,)]", text) or re.search(rf"\b{name}\s*=\s*(?:new\s+)?([A-Z]\w*)\b", text)
+    return m.group(1) if m else None
+
+
 class GetStateChangeRule(AiRule):
+    version = 2  # 요청 값이 아닌 세션 값 저장, 메모리 안 계산 객체의 create·update 호출을 상태 변경으로 보지 않는다
     rule_id = "AI-124"
     name = "상태 변경·권한 전환을 GET 요청으로 처리"
     iron_law = IronLaw.LAW_5
@@ -67,7 +85,8 @@ class GetStateChangeRule(AiRule):
             if route.method != "GET" or src is None or route.node is None:
                 continue
             reason, node, confidence = None, None, Confidence.CONFIRMED
-            sinks = login_sinks(src, route.node)
+            # 요청 값으로 정한 사용자를 세션에 넣을 때만 위조 요청으로 로그인 사용자를 바꿀 수 있다
+            sinks = [(sink, value) for sink, value in login_sinks(src, route.node) if is_tainted(src, value)]
             if sinks:
                 reason, node = "세션의 로그인 사용자를 바꿉니다", sinks[0][0]
             else:
@@ -77,7 +96,12 @@ class GetStateChangeRule(AiRule):
                         reason, node = f"매퍼 {statement.kind.upper()} 문장({statement.id})을 실행합니다", call.node
                         break
                     method = call.callee.rsplit(".", 1)[-1]
-                    if STATE_CHANGE_CALL.match(method) and not READ_ONLY_HINT.search(method) and "." in call.callee:
+                    if (
+                        STATE_CHANGE_CALL.match(method)
+                        and not READ_ONLY_HINT.search(method)
+                        and "." in call.callee
+                        and _receiver_type(src.code_of(route.node), call.callee) not in LOCAL_COMPUTE_TYPES
+                    ):
                         reason, node, confidence = f"상태를 바꾸는 이름의 호출({method})이 있습니다", call.node, Confidence.REVIEW
                         break
             if reason is None:

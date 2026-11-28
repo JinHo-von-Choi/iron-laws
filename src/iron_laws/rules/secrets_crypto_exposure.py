@@ -21,6 +21,9 @@ from iron_laws.rules.secrets_crypto import SECRET_NAME, SIGNATURES, LineRegexRul
 from iron_laws.rules.sinks import CS, GO, JAVA, JS, PHP, PY, Sink
 from iron_laws.standards import mois_ref
 
+RESPONSE_START = re.compile(r"\b(?:jsonify|JSONResponse|res\.json|res\.send|return)\b")
+RESPONSE_PAIR = re.compile(r"""(?<![\w"'])["']?(\w++)["']?\s*+[:=]\s*+(?!["'])([^,}\n)]+)""")
+
 
 class PlaintextTransportRule(BaseRule):
     rule_id = "IL-109"
@@ -166,7 +169,7 @@ class DownloadAndExecuteRule(LineRegexRule):
     how_to_fix = "다운로드한 파일은 해시(sha256sum) 또는 서명을 검증한 뒤 실행하고, 버전을 고정하세요. 가능하면 패키지 매니저를 쓰세요."
     patterns = [
         (re.compile(r"\b(curl|wget)\b[^|;&\n]*\|\s*(sudo\s+)?(ba|z|da)?sh\b"), "다운로드한 스크립트를 검증 없이 셸로 실행합니다.", Severity.MEDIUM),
-        (re.compile(r"(?i)(iex|Invoke-Expression)\s*\(?\s*(iwr|Invoke-WebRequest|\(New-Object\s+Net\.WebClient\))"), "다운로드한 코드를 검증 없이 실행합니다.", Severity.MEDIUM),
+        (re.compile(r"(?i)(iex|Invoke-Expression)\s*+\(?\s*+(iwr|Invoke-WebRequest|\(New-Object\s+Net\.WebClient\))"), "다운로드한 코드를 검증 없이 실행합니다.", Severity.MEDIUM),
         (re.compile(r"\bexec\(\s*(requests|urllib\.request|urlopen)\b|\beval\(\s*await\s+fetch|\beval\(\s*(await\s+)?(axios|got)\."), "네트워크에서 받은 문자열을 코드로 실행합니다.", Severity.HIGH),
     ]
 
@@ -197,7 +200,22 @@ RESPONSE_SECRET_NAME = re.compile(
 NOT_SECRET_NAME = re.compile(r"(?i)csrf|policy|length|hint|expir|url|type|label|form|field|required|pattern|reset|change|confirm|rule|regex|min|max|enabled|yn$|flag|masked|masking")
 MASK_CALL = re.compile(r"(?i)mask|redact|obfuscat|\*{3,}")
 ISSUE_WORDS = frozenset({"issue", "create", "register", "generate", "new", "enroll", "regist", "reissue"})
-JAVA_HIDDEN_FIELD = re.compile(r"@JsonIgnore\b|access\s*=\s*(?:JsonProperty\.)?Access\.WRITE_ONLY|@JsonProperty\([^)]*WRITE_ONLY|\btransient\b")
+# 응답 JSON에 나가지 않는 필드: 직렬화 제외 표시, transient, static(Jackson은 static 필드를 직렬화하지 않는다)
+JAVA_HIDDEN_FIELD = re.compile(r"@JsonIgnore\b|access\s*=\s*(?:JsonProperty\.)?Access\.WRITE_ONLY|@JsonProperty\([^)]*WRITE_ONLY|\btransient\b|\bstatic\b")
+
+
+def _never_set(java_text: str, class_name: str, field_name: str) -> bool:
+    """프로젝트가 이 클래스를 빌더로만 만들고 어디에서도 이 필드에 값을 넣지 않는가. 그러면 응답의 이 필드는 늘 비어 있다.
+
+    생성자 호출(new), 요청 본문·DB·역직렬화로 채우는 클래스(만드는 곳이 프로젝트에 없음)는 값이 들어간다고 본다.
+    """
+    cls = re.escape(class_name)
+    if not re.search(rf"\b{cls}\.builder\s*\(", java_text) or re.search(rf"\bnew\s+{cls}\s*\(\s*[^)\s]", java_text):
+        return False
+    if re.search(rf"@(?:RequestBody|ModelAttribute)\b[^,)]*\b{cls}\b|\b{cls}\.class\b", java_text):
+        return False
+    setter = "set" + field_name[:1].upper() + field_name[1:]
+    return not re.search(rf"\.{re.escape(field_name)}\s*\(|\b{setter}\s*\(|\bthis\.{re.escape(field_name)}\s*=(?!=)", java_text)
 
 
 def _secret_name(name: str) -> bool:
@@ -206,6 +224,7 @@ def _secret_name(name: str) -> bool:
 
 
 class ResponseSecretRule(BaseRule):
+    version = 2  # static 필드, 바깥 클래스 이름, 프로젝트가 값을 넣지 않는 필드를 응답 필드로 보지 않는다
     rule_id = "AI-123"
     name = "비밀값(OTP 비밀키·연동키·비밀번호)을 응답·화면으로 보내는 코드 탐지"
     iron_law = IronLaw.LAW_1
@@ -254,6 +273,7 @@ class ResponseSecretRule(BaseRule):
     def check_project(self, project: ProjectContext) -> list[Violation]:
         found: list[Violation] = []
         classes: dict[str, list[tuple[str, int, bool]]] | None = None
+        java_text = ""
         by_path = {f.path.as_posix(): f for f in project.source_files()}
         for route in project.routes():
             src = by_path.get(route.file)
@@ -262,12 +282,13 @@ class ResponseSecretRule(BaseRule):
             if route.framework == "spring":
                 if classes is None:
                     classes = self._java_classes(project)
-                found.extend(self._spring(src, route, classes))
+                    java_text = "\n".join(f.code_text for f in project.by_lang(Lang.JAVA, Lang.KOTLIN))
+                found.extend(self._spring(src, route, classes, java_text))
             elif src.lang is Lang.PYTHON or src.lang in JS_FAMILY:
                 found.extend(self._dict_response(src, route))
         return found
 
-    def _spring(self, src: SourceFile, route, classes: dict[str, list[tuple[str, int, bool]]]) -> list[Violation]:
+    def _spring(self, src: SourceFile, route, classes: dict[str, list[tuple[str, int, bool]]], java_text: str) -> list[Violation]:
         found: list[Violation] = []
         fn = route.node
         for call in iter_calls(src):
@@ -286,9 +307,10 @@ class ResponseSecretRule(BaseRule):
         type_node = fn.child_by_field_name("type")
         if not rest or type_node is None:
             return found
-        for type_name in re.findall(r"[A-Z]\w*", src.text_of(type_node)):
+        # Outer.Inner는 Inner가 응답 형식이다. 바깥 클래스의 필드는 응답에 들어가지 않는다
+        for type_name in (q.rsplit(".", 1)[-1] for q in re.findall(r"[A-Z]\w*(?:\.[A-Z]\w*)*", src.text_of(type_node))):
             for field_name, _line, hidden in classes.get(type_name, []):
-                if hidden or not _secret_name(field_name):
+                if hidden or not _secret_name(field_name) or _never_set(java_text, type_name, field_name):
                     continue
                 body = fn.child_by_field_name("body")
                 anchor = next((n for n in (body.named_children if body is not None else []) if n.type == "return_statement"), fn)
@@ -299,7 +321,12 @@ class ResponseSecretRule(BaseRule):
         found: list[Violation] = []
         text = src.code_of(route.node)
         base = src.line_of(route.node)
-        for m in re.finditer(r"""(?:jsonify|JSONResponse|res\.json|res\.send|return)\s*\(?\s*\{?[^\n]*?["']?(\w+)["']?\s*[:=]\s*(?!["'])([^,}\n)]+)""", text):
+        for start in RESPONSE_START.finditer(text):
+            # 응답 함수 뒤 같은 줄에서 처음 나오는 `이름: 값`. 줄을 먼저 잘라 정규식이 줄 길이만큼만 훑게 한다
+            end = text.find("\n", start.end())
+            m = RESPONSE_PAIR.search(text, start.end(), end if end >= 0 else len(text))
+            if m is None:
+                continue
             name, value = m.group(1), m.group(2)
             if not _secret_name(name) or MASK_CALL.search(value):
                 continue

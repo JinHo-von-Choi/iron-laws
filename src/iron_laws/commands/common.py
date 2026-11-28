@@ -24,9 +24,12 @@ from iron_laws.core.baseline import (
 )
 from iron_laws.core.config import ConfigError, InputPathError
 from iron_laws.core.contract import load_contract
+from iron_laws.core.display import display_text
+from iron_laws.core.git_safe import run_git
 from iron_laws.core.models import AuditReport
 from iron_laws.core.scan_options import ScanOptions
 from iron_laws.core.scanner import AuditScanner, tool_version
+from iron_laws.core.trusted_ref import TrustedRef
 from iron_laws.reporters.console import DEFAULT_LIMIT, print_console_report
 from iron_laws.reporters.json_reporter import generate_json_report
 from iron_laws.reporters.markdown import generate_markdown_report
@@ -111,6 +114,11 @@ TriageOpt = typer.Option(
 PackageIndexOpt = typer.Option(
     None, "--package-index", help="오프라인 패키지 색인 폴더(iron-laws index build로 만든 것). 의존성 이름이 레지스트리에 없거나 최근 게시된 패키지면 확인 필요로 알립니다"
 )
+TrustedRefOpt = typer.Option(
+    None,
+    "--trusted-ref",
+    help="정책(설정·기준선·승인·계약·.gitignore·억제 주석)을 이 git 기준(예: origin/main)에서 읽습니다. 점검하는 브랜치가 바꾼 정책은 적용하지 않고 차이만 알립니다. PR 점검에 씁니다",
+)
 ChangedSinceOpt = typer.Option(
     None, "--changed-since", help="이 git 기준(브랜치·커밋)보다 바뀐 파일의 지적만 표시합니다. 전체 점검과 정기적으로 대조하십시오"
 )
@@ -194,7 +202,7 @@ def _tool_version() -> str:
 
 def _git(args: list[str], cwd: Path) -> bytes:
     try:
-        result = subprocess.run(["git", *args], cwd=cwd, capture_output=True, check=True, timeout=60)
+        result = run_git(args, cwd, check=True, timeout=60)
     except (OSError, subprocess.SubprocessError) as e:
         raise ConfigError(f"git 명령을 실행하지 못했습니다 (git {' '.join(args)}): {e}") from e
     return result.stdout
@@ -262,11 +270,30 @@ class ScanRequest:
     require_signed_approvals: bool = False
     build_manifest: str | None = None
     require_full_coverage: bool = False
+    trusted_ref: str | None = None
+
+
+def _trusted_inputs(inputs: ScanRequest) -> TrustedRef:
+    """기준 ref의 정책 파일로 입력을 바꾼다. 바꾼 내용과 적용하지 않은 변경은 표준 오류로 알린다."""
+    from iron_laws.core.trusted_ref import prepare
+
+    trusted = prepare(inputs.path, inputs.trusted_ref, _changed_files(inputs.path, inputs.trusted_ref))
+    inputs.config = trusted.config_file(inputs.config)
+    inputs.search_parents = False
+    for name, label in (("baseline", "기준선"), ("contract", "계약 파일"), ("approvals", "승인 기록"), ("allowed_signers", "서명자 목록")):
+        value = getattr(inputs, name)
+        if value is not None:
+            setattr(inputs, name, trusted.policy_file(value, label))
+    err.print(f"[dim]기준 ref {escape(inputs.trusted_ref)}의 정책으로 점검합니다.[/dim]")
+    for note in trusted.notes:
+        err.print(f"[yellow]- {escape(display_text(note))}[/yellow]")
+    return trusted
 
 
 def _build_scanner(inputs: ScanRequest) -> AuditScanner:
     """명령행 입력으로 점검기를 만든다. 설정·입력 오류는 종료코드 2로 끝낸다."""
     try:
+        trusted = _trusted_inputs(inputs) if inputs.trusted_ref else None
         loaded_contract = None
         if inputs.contract is not None:
             loaded_contract, _digest = load_contract(inputs.contract)
@@ -297,6 +324,7 @@ def _build_scanner(inputs: ScanRequest) -> AuditScanner:
             collect_dependencies=inputs.collect_dependencies,
             build_manifest=inputs.build_manifest,
             require_full_coverage=inputs.require_full_coverage,
+            trusted_ref=trusted,
         )
         scanner = AuditScanner.from_options(options)
         if inputs.max_wall_seconds is not None:

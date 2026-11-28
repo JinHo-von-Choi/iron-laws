@@ -14,6 +14,8 @@ from collections import Counter
 from datetime import UTC, datetime
 from pathlib import Path
 
+from iron_laws.core.git_safe import run_git
+
 HEALTH_FILE = ".iron-laws-health.jsonl"
 RANK = {"ok": 0, "warn": 1, "bad": 2}
 STATE_LABEL = {"ok": "양호", "warn": "주의", "bad": "붕괴"}
@@ -22,7 +24,7 @@ LAYER_LABEL = {"STANDARD": "보안 기준", "AI_CODE": "AI 코드 보정", "AI_A
 
 def _git(root: Path, *args: str) -> str:
     try:
-        done = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, timeout=10, check=False)
+        done = run_git(list(args), root, text=True, timeout=10)
     except (OSError, subprocess.SubprocessError):  # iron-laws: ignore[IL-301] git이 없으면 브랜치·커밋을 비워 둔다
         return ""
     return done.stdout.strip() if done.returncode == 0 else ""

@@ -4,6 +4,7 @@
 작성일: 2026-10-04
 """
 
+from iron_laws.core.display import display_text, md_block, md_cell, md_cell_code, md_inline
 from iron_laws.core.models import AuditReport, Confidence, Violation
 from iron_laws.reporters.coverage import (
     STATUS_MANUAL,
@@ -41,26 +42,22 @@ def _detail(idx: int, v: Violation) -> list[str]:
     if others:
         listed = ", ".join(f"{s.pack_id} {s.item_id}{'' if s.mapping_verified else '(대응표 미확인)'}" for s in others)
         md.append(f"- **다른 기준**: {listed}")
-    md.append(f"- **위치**: `{v.file_path}:{v.line_number}`")
-    md.append(f"- **현황**: {v.message}")
+    md.append(f"- **위치**: {md_inline(f'{v.file_path.as_posix()}:{v.line_number}')}")
+    md.append(f"- **현황**: {display_text(v.message)}")
     if v.evidence:
-        flow = " → ".join(f"{_ROLE.get(e.role, e.role)} `{e.file_path}:{e.line}`" for e in v.evidence)
+        flow = " → ".join(f"{_ROLE.get(e.role, e.role)} {md_inline(f'{e.file_path}:{e.line}')}" for e in v.evidence)
         md.append(f"- **판단 근거**: {flow}")
     if v.baseline_status is not None:
         md.append(f"- **기준선 대비**: {_BASELINE_LABEL[v.baseline_status.value]}")
     if v.plain:
         md.append(f"- **왜 문제인가**: {v.plain}")
     md.append("\n**[해당 코드]**")
-    md.append("```")
-    md.append(v.snippet)
-    md.append("```")
+    md.append(md_block(v.snippet))
     if v.how_to_fix:
         md.append(f"\n**[고치는 방법]** {v.how_to_fix}")
     if v.fix:
         md.append("\n**[교정 예시 (AFTER)]**")
-        md.append("```")
-        md.append(v.fix.after_snippet)
-        md.append("```")
+        md.append(md_block(v.fix.after_snippet))
         md.append(f"- **교정 근거**: {v.fix.rationale}")
     md.append("\n---\n")
     return md
@@ -197,7 +194,7 @@ SCOPE_LABEL = {"code": "코드로 확인", "mixed": "일부 코드로 확인", "
 
 
 def _cell(text: object) -> str:
-    return str(text).replace("|", "\\|").replace("\n", " ")
+    return md_cell(text)
 
 
 def _standard_section(report: AuditReport, rules: list[BaseRule], pack_id: str) -> list[str]:
@@ -253,14 +250,14 @@ def _evidence_tables(report: AuditReport) -> list[str]:
         md.append("| 메서드 | 경로 | 종류 | 인증 | 인가 | 위치 | 근거 |")
         md.append("|---|---|---|---|---|---|---|")
         for r in routes:
-            md.append(f"| {r['method']} | `{_cell(r['path'])}` | {r.get('kind', '')} | {r['auth']} | {r['authz']} | `{r['file']}:{r['line']}` | {_cell(r['auth_reason'])} |")
+            md.append(f"| {r['method']} | {md_cell_code(r['path'])} | {r.get('kind', '')} | {r['auth']} | {r['authz']} | {md_cell_code(f"{r['file']}:{r['line']}")} | {_cell(r['auth_reason'])} |")
     tenancy = (report.metadata.get("tenancy") or {}).get("rows") or []
     if tenancy:
         md.append("\n### 조회문별 소속 확인\n")
         md.append("| 매퍼 문장 | 종류 | 테이블 | 소속 열 | 값 출처 | 호출 위치 | 판정 |")
         md.append("|---|---|---|---|---|---|---|")
         for r in tenancy:
-            md.append(f"| `{r['mapper']}.{r['statement']}` | {r['kind']} | {_cell(r['tables'])} | {r['key_column']} | {r['source']} | `{r['call']}` | {r['verdict']} |")
+            md.append(f"| {md_cell_code(f"{r['mapper']}.{r['statement']}")} | {r['kind']} | {_cell(r['tables'])} | {r['key_column']} | {r['source']} | {md_cell_code(r['call'])} | {r['verdict']} |")
     eol = report.metadata.get("eol") or {}
     if eol:
         data = eol.get("data") or {}
@@ -291,7 +288,7 @@ def generate_markdown_report(report: AuditReport, rules: list[BaseRule] | None =
         md.append("|---|---|---|---|---|---|")
         for idx, v in enumerate(report.violations, start=1):
             md.append(
-                f"| {idx} | `{v.rule_id}` | {v.rule_name} | **{v.severity.value}** | `{v.file_path}:{v.line_number}` | {_basis(v)} |"
+                f"| {idx} | `{v.rule_id}` | {v.rule_name} | **{v.severity.value}** | {md_cell_code(f'{v.file_path.as_posix()}:{v.line_number}')} | {_basis(v)} |"
             )
         md.append("\n---\n")
         md.append("## 3. 지적사항별 상세\n")
@@ -368,13 +365,19 @@ def _statistics_lines(report: AuditReport, status_str: str) -> list[str]:
     md.append(f"| 최종 판정 | **{status_str}** | 탑재된 규칙 기준 |\n")
     skipped = report.metadata.get("skipped_files") or []
     if skipped:
-        md.append(f"> 점검에서 제외된 파일 {len(skipped)}개: " + ", ".join(f"`{x['path']}`({x['reason']})" for x in skipped[:5]) + "\n")
+        md.append(f"### 점검하지 않은 파일 {len(skipped)}개\n")
+        md.append("| 파일 | 사유 |")
+        md.append("|---|---|")
+        md.extend(f"| {md_cell_code(x['path'])} | {md_cell(x['reason'])} |" for x in skipped[:30])
+        if len(skipped) > 30:
+            md.append(f"| … 외 {len(skipped) - 30}개 | |")
+        md.append("")
     problems = [d for d in report.diagnostics if d.severity in ("error", "warning")]
     if problems:
         md.append("### 점검 진단\n")
         for d in problems[:30]:
-            where = f"`{d.file_path}`: " if d.file_path else ""
-            md.append(f"- [{d.severity}] {where}{d.message}")
+            where = f"{md_inline(d.file_path)}: " if d.file_path else ""
+            md.append(f"- [{d.severity}] {where}{display_text(d.message)}")
         if len(problems) > 30:
             md.append(f"- … 외 {len(problems) - 30}건")
         md.append("")

@@ -133,3 +133,8 @@ def cleanup_workspace(path: Path) -> list[str]:
     except OSError as error:
         notes.append(limit(redact_text(f"작업영역 삭제 실패: {type(error).__name__}: {error}"), 200))
     return notes
+
+
+def changed_paths(before: Snapshot, after: Snapshot) -> list[str]:
+    """두 스냅샷 사이에 새로 생기거나, 내용이 바뀌거나, 사라진 파일의 상대 경로"""
+    return sorted(rel for rel in before.files.keys() | after.files.keys() if before.files.get(rel) != after.files.get(rel))

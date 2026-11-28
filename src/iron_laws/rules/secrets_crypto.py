@@ -40,7 +40,7 @@ SECRET_NAME = (
 )
 ASSIGN_QUOTED_RE = re.compile(
     rf"""(?ix)
-    (?P<name>[A-Za-z0-9_.\-\[\]'"]*{SECRET_NAME}[A-Za-z0-9_\-\]'"]*)
+    (?P<name>(?<![A-Za-z0-9_.\-\[\]'"])[A-Za-z0-9_.\-\[\]'"]*{SECRET_NAME}[A-Za-z0-9_\-\]'"]*)
     (?:\s*:\s*[A-Za-z_][\w.]*(?:<[\w.,\s]*>)?\??(?=\s*=[^=>]))?   # 형식 표기(TS·Python·Kotlin): password: string = "..."
     \s*(?::=|[:=]|=>)\s*
     (?:b|r|u|f)?(?P<q>["'])(?P<value>[^"'\n]{{4,}})(?P=q)"""
@@ -254,7 +254,7 @@ class HardcodedCredentialCompareRule(BaseRule):
     gov_standard = mois_ref("2-6")
     plain = "비밀번호를 코드 안의 글자와 비교해 로그인시키면, 코드를 본 사람은 누구나 그 비밀번호로 들어올 수 있습니다."
     how_to_fix = "계정은 데이터베이스에 저장하고, 비밀번호는 bcrypt/argon2로 해시해 두었다가 해시 검증 함수로 비교하세요. 관리자 기본 계정은 첫 실행 때 강제로 바꾸게 하세요."
-    name_part = r"[A-Za-z_\.]*(?:pass(?:word|wd)?|pwd|secret|api[_-]?key|passcode)[A-Za-z_\.\]\[\(\)'\"]*"
+    name_part = r"(?<![A-Za-z_\.])[A-Za-z_\.]*(?:pass(?:word|wd)?|pwd|secret|api[_-]?key|passcode)[A-Za-z_\.\]\[\(\)'\"]*"
     cmp_patterns = [
         re.compile(rf"(?i)(?P<l>{name_part})\s*(?:===?|!==?)\s*(?P<q>[\"'])(?P<v>[^\"']{{1,}})(?P=q)"),
         re.compile(rf"(?i)(?P<q>[\"'])(?P<v>[^\"']{{1,}})(?P=q)\s*(?:===?|!==?)\s*(?P<l>{name_part})"),

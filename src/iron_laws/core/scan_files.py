@@ -11,14 +11,19 @@ import os
 from collections.abc import Generator
 from pathlib import Path
 
-from iron_laws.core.build_manifest import classify, listed_files
-from iron_laws.core.config import SPECIAL_FILE_PATTERNS, ConfigError
+from iron_laws.core.build_manifest import classify, exclude_pattern, listed_files
+from iron_laws.core.config import DEFAULT_EXCLUDES, SPECIAL_FILE_PATTERNS, ConfigError
 from iron_laws.core.models import Diagnostic
 from iron_laws.core.paths import is_test_path, looks_vendored_js
+from iron_laws.engine.languages import detect_language
 from iron_laws.engine.project import matches_gitignore
-from iron_laws.engine.source import SourceFile
+from iron_laws.engine.source import MAX_REGEX_LINE, SourceFile
 
 BINARY_PROBE_BYTES = 8000
+DEFAULT_EXCLUDE_SET = frozenset(DEFAULT_EXCLUDES)
+# 사람이 쓴 코드를 압축해 배포하는 일이 흔한 확장자. 이 밖의 원본 코드는 줄이 길어도 전체를 점검한다
+MINIFIED_SUFFIXES = frozenset({".js", ".mjs", ".cjs", ".css"})
+SKIP_HINT = "생성·압축·제3자 파일이 맞으면 .iron-laws.yml의 excludes에 경로를 넣으십시오"
 
 
 def looks_minified(content: str) -> bool:
@@ -114,6 +119,8 @@ class ScanFileReader:
                     self._unscanned_ext[fpath.suffix.lower() or "(확장자 없음)"] += 1
 
     def _load_gitignore(self) -> list[str]:
+        if getattr(self, "trusted_ref", None) is not None:
+            return list(self.trusted_ref.gitignore_lines)  # 점검 대상이 바꾼 .gitignore로 파일을 빼지 못하게 기준 ref의 것을 쓴다
         base = self.root_path if self.root_path.is_dir() else self.root_path.parent
         gitignore = base / ".gitignore"
         if not gitignore.is_file():
@@ -153,34 +160,82 @@ class ScanFileReader:
             )
         return coverage.as_dict()
 
+    def _flag_excluded_changes(self, sources: list[SourceFile]) -> None:
+        """기준 ref 뒤에 바뀐 원본 코드 파일이 기본 제외 경로에 걸려 점검되지 않았으면 점검 공백으로 남긴다.
+        기준 ref의 설정이 그 패턴을 직접 적어 둔 경우는 신뢰된 제외로 본다."""
+        trusted = getattr(self, "trusted_ref", None)
+        if trusted is None or not self.root_path.is_dir():
+            return
+        scanned = {s.path.as_posix() for s in sources}
+        by_name = {x["path"] for x in self._skipped if x.get("basis") == "path"}
+        for rel in sorted(trusted.changed):
+            rel_path = Path(rel)
+            if rel in scanned or detect_language(rel_path) is None or not (self.root_path / rel_path).is_file():
+                continue
+            if rel in by_name:
+                self._diagnostics.append(Diagnostic(
+                    kind="coverage", severity="error", file_path=rel,
+                    message="기준 ref 뒤에 바뀐 원본 코드 파일을 라이브러리 배포 파일 이름이라 점검하지 않았습니다. 제외가 맞으면 기준 브랜치의 .iron-laws.yml excludes에 경로를 적으십시오",
+                ))
+                continue
+            pattern = exclude_pattern(self.root_path, rel_path, self._matching_exclude)
+            if pattern is None or pattern not in DEFAULT_EXCLUDE_SET or pattern in trusted.explicit_excludes:
+                continue
+            self._diagnostics.append(Diagnostic(
+                kind="coverage", severity="error", file_path=rel,
+                message=f"기준 ref 뒤에 바뀐 원본 코드 파일이 기본 제외 경로({pattern})에 있어 점검하지 않았습니다. "
+                f"제외가 맞으면 기준 브랜치의 .iron-laws.yml excludes에 경로를 적으십시오",
+            ))
+
     # -- 읽기 --
+    def _skip_by_guess(self, rel_path: Path, reason: str) -> bool:
+        """내용·크기로 짐작해 건너뛴다. 원본 코드 파일이면 점검 공백(오류 진단)으로 남겨 통과로 끝나지 않게 한다.
+
+        짐작의 근거(긴 줄, 이진 글자, 크기, 라이브러리 이름)는 점검 대상이 맞춰 넣을 수 있다. 원본 코드 파일이 아니면 True를 돌려준다."""
+        rel = rel_path.as_posix()
+        self._skipped.append({"path": rel, "reason": reason, "basis": "heuristic"})
+        if detect_language(rel_path) is None:
+            return True
+        self._diagnostics.append(Diagnostic(kind="coverage", severity="error", file_path=rel, message=f"원본 코드 파일을 점검하지 못했습니다({reason}). {SKIP_HINT}"))
+        return False
+
     def _read_sources(self) -> list[SourceFile]:
         sources: list[SourceFile] = []
+        data_skipped = 0
         max_bytes = self.config.limits.max_file_bytes
         for file_path in self.discover_files():
             rel_path = self._relative(file_path)
             rel = rel_path.as_posix()
             try:
                 if file_path.stat().st_size > max_bytes:
-                    self._skipped.append({"path": rel, "reason": "파일 크기 한도 초과"})
+                    data_skipped += self._skip_by_guess(rel_path, "파일 크기 한도 초과")
                     continue
                 raw = file_path.read_bytes()
             except OSError as e:
-                self._skipped.append({"path": rel, "reason": f"읽기 실패: {e.strerror or e}"})
+                self._skipped.append({"path": rel, "reason": f"읽기 실패: {e.strerror or e}", "basis": "error"})
                 self._diagnostics.append(Diagnostic(kind="read", severity="error", file_path=rel, message=f"파일을 읽지 못해 점검하지 못했습니다: {e.strerror or e}"))
                 continue
             if b"\0" in raw[:BINARY_PROBE_BYTES]:
-                self._skipped.append({"path": rel, "reason": "이진 파일로 판단"})
+                data_skipped += self._skip_by_guess(rel_path, "이진 파일로 판단")
                 continue
             content, note = _decode(raw)
             if note:
                 self._diagnostics.append(Diagnostic(kind="encoding", severity="warning", file_path=rel, message=note))
-            if looks_vendored_js(rel_path, content):
-                self._skipped.append({"path": rel, "reason": "제3자 라이브러리 사본으로 판단"})
+            if looks_vendored_js(rel_path):
+                # 배포 파일 이름은 기본 제외처럼 경로 규칙이다. 평소에는 건너뛰기만 하고, 기준 ref 뒤에 바뀐 파일이면 점검 공백으로 본다
+                self._skipped.append({"path": rel, "reason": "제3자 라이브러리 배포 파일 이름", "basis": "path"})
                 continue
-            if looks_minified(content):
-                self._skipped.append({"path": rel, "reason": "압축·생성된 파일로 판단"})
+            if (rel_path.suffix.lower() in MINIFIED_SUFFIXES or detect_language(rel_path) is None) and looks_minified(content):
+                data_skipped += self._skip_by_guess(rel_path, "압축·생성된 파일로 판단")
                 continue
+            long_lines = sum(1 for line in content.splitlines() if len(line) > MAX_REGEX_LINE)
+            if long_lines:
+                self._diagnostics.append(Diagnostic(
+                    kind="long_line", severity="warning", file_path=rel,
+                    message=f"{MAX_REGEX_LINE:,}자를 넘는 줄 {long_lines}개는 줄 단위 규칙이 읽지 않았습니다(구문 트리 규칙은 읽었습니다)",
+                ))
             sources.append(SourceFile(rel_path, content, is_test=is_test_path(rel_path)))
+        if data_skipped:
+            self._diagnostics.append(Diagnostic(kind="skipped", severity="warning", message=f"자료 파일 {data_skipped}개를 크기·이진·압축 여부로 보고 건너뛰었습니다(목록은 skipped_files)"))
         sources.sort(key=lambda f: f.path.as_posix())
         return sources

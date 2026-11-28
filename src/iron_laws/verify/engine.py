@@ -27,6 +27,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from iron_laws.core.config import ConfigError, IronLawsConfig, load_config
 from iron_laws.core.contract import Contract, contract_digest, default_contract, load_contract
 from iron_laws.core.models import AuditReport
+from iron_laws.core.policy_diff import directive_key
 from iron_laws.core.scanner import AuditScanner, tool_version
 from iron_laws.verify.bypass import POLICY_FILES, TEST_INFRA_NAMES, BypassChange, detect_bypasses
 from iron_laws.verify.checks import FindingSelectionError as FindingSelectionError
@@ -42,7 +43,13 @@ from iron_laws.verify.runner import (
     RunResult,
     select_runner,
 )
-from iron_laws.verify.snapshot import Snapshot, cleanup_workspace, materialize, scan_tree
+from iron_laws.verify.snapshot import (
+    Snapshot,
+    changed_paths,
+    cleanup_workspace,
+    materialize,
+    scan_tree,
+)
 
 RUNNER_POLICY_FILE = ".iron-laws-runner.yml"
 DEFAULT_IMAGE = "python:3.13-slim"
@@ -177,13 +184,21 @@ def _pin_inputs(original: Path, work: Path, checks: list[CheckResult]) -> tuple[
     return original_snapshot, orig_ro, orig_run, cand_run
 
 
-def _apply_patch_checked(patch_path: Path, cand_run: Path, checks: list[CheckResult]) -> tuple[object, bool, str]:
+def _add_tree_changes(info, original_snapshot: Snapshot, cand_run: Path) -> list[str]:
+    """적용한 뒤 원본과 후보 폴더를 직접 비교해, patch 머리줄에서 읽지 못한 변경 파일을 변경 목록에 더한다"""
+    extra = [rel for rel in changed_paths(original_snapshot, scan_tree(cand_run)) if rel not in info.files]
+    info.files.extend(extra)
+    return extra
+
+
+def _apply_patch_checked(patch_path: Path, cand_run: Path, checks: list[CheckResult], original_snapshot: Snapshot) -> tuple[object, bool, str]:
     """patch를 검사하고 적용한다. (patch 정보, 적용 여부, 실패 사유)"""
     info = inspect_patch(patch_path)
     if info.problems:
         checks.append(_check("patch_safety", "patch 안전성(경로·종류·적용 가능성)", "fail", "; ".join(info.problems[:3]), problems=info.problems, files=info.files))
         return info, False, "; ".join(info.problems[:3])
     applied_ok, apply_error = apply_patch(patch_path, cand_run)
+    unlisted = _add_tree_changes(info, original_snapshot, cand_run) if applied_ok else []
     checks.append(
         _check(
             "patch_safety",
@@ -191,6 +206,7 @@ def _apply_patch_checked(patch_path: Path, cand_run: Path, checks: list[CheckRes
             "pass" if applied_ok else "fail",
             "" if applied_ok else f"patch를 적용하지 못했다: {apply_error}",
             files=info.files,
+            files_found_only_in_tree=unlisted,
             patch_digest=info.digest,
         )
     )
@@ -277,8 +293,9 @@ def _scan_same_condition(
     original_report, original_scanner = _scan(orig_run, config, contract)
     trusted_directives = original_scanner.directives_seen
 
-    def directive_filter(path: str, directive) -> bool:  # 원본에 없던 억제 주석은 적용하지 않는다
-        return (path, frozenset(directive.ids), directive.reason) in trusted_directives
+    def directive_filter(path: str, directive, lines: list[str]) -> bool:
+        # 원본에 없던 억제 주석은 적용하지 않는다. 같은 주석을 다른 줄에 복사하거나 ignore-file로 올린 것도 원본에 없던 주석이다
+        return directive_key(path, directive, lines) in trusted_directives
 
     candidate_report, _candidate_scanner = _scan(cand_run, config, contract, directive_filter)
     scan_seconds = round(time.monotonic() - t0, 2)
@@ -340,7 +357,7 @@ def _verify(original: Path, patch_path: Path, options: VerifyOptions, runner: Ru
     original_snapshot, orig_ro, orig_run, cand_run = _pin_inputs(original, work, checks)
 
     # ---- 2. patch 검사와 적용 ----
-    info, applied_ok, apply_error = _apply_patch_checked(patch_path, cand_run, checks)
+    info, applied_ok, apply_error = _apply_patch_checked(patch_path, cand_run, checks, original_snapshot)
 
     receipt_inputs: dict[str, Any] = {"original_tree": original_snapshot.digest, "patch": info.digest, "patch_files": info.files, "patch_bytes": info.size}
     if not applied_ok:
@@ -526,6 +543,7 @@ def regression_only(
         if not ok:
             result = _check("regression_test", "회귀시험", "fail", f"patch를 적용하지 못했다: {error}")
             return result
+        _add_tree_changes(info, snapshot, cand_run)
         policy, _ = load_runner_policy(orig_run)
         runner_obj = runner or select_runner(options.runner, options.image or policy.image)
         _restore_trusted_files(original, cand_run, info.files, set(POLICY_FILES))

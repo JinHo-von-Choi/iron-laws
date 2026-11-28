@@ -107,11 +107,11 @@ class XxeRule(BaseRule):
         Lang.PHP: re.compile(r"LIBXML_NOENT|libxml_disable_entity_loader\(\s*false"),
     }
     java_factory = re.compile(
-        r"(?:(?P<var>\w+)\s*=\s*)?(?:(?:DocumentBuilderFactory|SAXParserFactory|XMLInputFactory|TransformerFactory|SchemaFactory)\.newInstance\(|new\s+SAXBuilder\(|XMLReaderFactory\.createXMLReader\()"
+        r"(?<!\w)(?:(?P<var>\w+)\s*+=\s*+)?(?:(?:DocumentBuilderFactory|SAXParserFactory|XMLInputFactory|TransformerFactory|SchemaFactory)\.newInstance\(|new\s+SAXBuilder\(|XMLReaderFactory\.createXMLReader\()"
     )
-    java_setting = re.compile(r"(?P<var>\w+)\.(?P<method>setFeature|setProperty|setAttribute|setExpandEntityReferences)\((?P<args>[^;]*?)\)\s*;")
+    java_setting = re.compile(r"(?<!\w)(?P<var>\w+)\.(?P<method>setFeature|setProperty|setAttribute|setExpandEntityReferences)\((?P<args>[^;]*?)\)\s*;")
     java_use = re.compile(
-        r"(?P<var>\w+)\.(?:newDocumentBuilder|newSAXParser|createXMLStreamReader|createXMLEventReader|newTransformer|newSchema|parse|build)\("
+        r"(?<!\w)(?P<var>\w+)\.(?:newDocumentBuilder|newSAXParser|createXMLStreamReader|createXMLEventReader|newTransformer|newSchema|parse|build)\("
     )
     # 설정 이름 → (이름 식별자, 그 설정이 '차단' 상태가 되는 값)
     java_safe_settings = (

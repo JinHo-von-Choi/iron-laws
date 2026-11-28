@@ -46,7 +46,7 @@ JAVA_SESSION_SET = re.compile(r"(?i:session\w*(?:\(\w*\))?)\.(?:setAttribute|put
 SET_AUTHENTICATION = re.compile(r"(?:^|\.)setAuthentication$")
 PY_LOGIN = re.compile(r"(?:^|\.)login_user$")
 JS_LOGIN = re.compile(r"^req\.(?:login|logIn)$")
-TOKEN_COMPARE = re.compile(r"(?i)(?:token|ticket|nonce|key|code)\w*\s*\)?\s*(?:\.equals(?:IgnoreCase)?\(|===?)|\.equals(?:IgnoreCase)?\(\s*[\w.]*(?:token|ticket|nonce|key|code)")
+TOKEN_COMPARE = re.compile(r"(?i)(?:token|ticket|nonce|key|code)\w*\s*+\)?\s*+(?:\.equals(?:IgnoreCase)?\(|===?)|\.equals(?:IgnoreCase)?\(\s*[\w.]*(?:token|ticket|nonce|key|code)")
 EXIT_RE = re.compile(r"\b(return|throw|raise|abort)\b")
 IF_TYPES = frozenset({"if_statement", "if_expression"})
 FAIL_EXIT = re.compile(r"\b(?:throw|raise)\b|\breturn\s*(?:null|None|false|False|nil|undefined)?\s*(?:;|\}|$)")

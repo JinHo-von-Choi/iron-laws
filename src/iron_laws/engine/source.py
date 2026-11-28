@@ -59,6 +59,10 @@ def detect_kind(rel_path: Path) -> str:
     return "text"
 
 
+# 줄 단위 정규식 규칙이 읽는 한 줄의 최대 길이. 더 긴 줄은 빈 줄로 보고 구문 트리 규칙만 읽는다
+MAX_REGEX_LINE = 2_000
+
+
 @dataclass(eq=False)
 class SourceFile:
     path: Path
@@ -73,7 +77,8 @@ class SourceFile:
 
     @cached_property
     def lines(self) -> list[str]:
-        return self.text.splitlines()
+        """줄 단위 규칙이 읽는 줄. 너무 긴 줄은 빈 줄로 바꿔 줄 번호는 그대로 두고 정규식 시간이 줄 길이에 묶이지 않게 한다."""
+        return [line if len(line) <= MAX_REGEX_LINE else "" for line in self.text.splitlines()]
 
     @cached_property
     def data(self) -> bytes:

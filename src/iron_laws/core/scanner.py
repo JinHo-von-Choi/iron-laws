@@ -21,16 +21,9 @@ try:  # Windows에는 resource가 없다
 except ImportError:  # pragma: no cover - Windows 경로
     resource = None  # type: ignore[assignment]  # iron-laws: ignore[TYP-302] Windows에는 resource 모듈이 없어 None으로 두고 사용 전에 확인한다
 
-from iron_laws.core.approvals import (
-    ApprovalStatusRow,
-    ApprovalStore,
-)
+from iron_laws.core.approvals import ApprovalStatusRow, ApprovalStore
 from iron_laws.core.baseline import Baseline
-from iron_laws.core.config import (
-    InputPathError,
-    IronLawsConfig,
-    load_config,
-)
+from iron_laws.core.config import InputPathError, IronLawsConfig, load_config
 from iron_laws.core.contract import Contract, default_contract
 from iron_laws.core.ledger import build_ledger as build_ledger
 from iron_laws.core.masking import mask_secrets
@@ -40,10 +33,13 @@ from iron_laws.core.models import (
     ScanCost,
     Violation,
 )
+from iron_laws.core.policy_diff import directive_key
 from iron_laws.core.project_reports import collect_project_reports
 from iron_laws.core.redaction import (
     MAX_MESSAGE_LENGTH,
     MAX_SNIPPET_LENGTH,
+    REASON_SCAN_CHARS,
+    REDACT_WINDOW,
     collect_named_secrets,
     collect_secret_values,
     limit,
@@ -57,6 +53,7 @@ from iron_laws.core.scan_files import ScanFileReader
 from iron_laws.core.scan_options import ScanOptions
 from iron_laws.core.scan_result import ScanResultBuilder, ScanResultInputs
 from iron_laws.core.suppress import Directive, FileSuppressions, parse_suppressions
+from iron_laws.core.trusted_ref import TrustedRef
 from iron_laws.engine import xfile
 from iron_laws.engine.project import ProjectContext
 from iron_laws.engine.source import SourceFile
@@ -183,12 +180,13 @@ class AuditScanner(ScanFileReader, ScanEvidenceBuilder, ScanResultBuilder):
         contract: Contract | None = None,
         contract_source: str = "기본값",
         contract_path: Path | None = None,
-        directive_filter: Callable[[str, Directive], bool] | None = None,
+        directive_filter: Callable[[str, Directive, list[str]], bool] | None = None,
         approvals: ApprovalStore | None = None,
         collect_dependencies: bool = False,
         confine_root: Path | None = None,
         build_manifest: str | None = None,
         require_full_coverage: bool = False,
+        trusted_ref: TrustedRef | None = None,
     ):
         if not root_path.exists():
             raise InputPathError(f"점검 대상 경로가 없습니다: {root_path}")
@@ -204,6 +202,8 @@ class AuditScanner(ScanFileReader, ScanEvidenceBuilder, ScanResultBuilder):
         self.contract = contract or default_contract()
         self.contract_source = contract_source if contract is not None else "기본값"
         self.contract_path = contract_path
+        self.trusted_ref = trusted_ref  # 지정하면 .gitignore·억제 주석을 기준 ref의 것으로 쓰고, 그 뒤 바뀐 원본 파일이 기본 제외에 걸리면 점검 공백으로 본다
+        directive_filter = directive_filter or (trusted_ref.directive_filter if trusted_ref is not None else None)
         self.directive_filter = directive_filter  # 지정하면 이 함수가 True를 돌려준 억제 주석만 인정한다(패치 검증에서 후보가 새로 단 억제를 무시)
         self.approvals = approvals
         self.build_manifest = build_manifest  # 분석한 파일과 대조할 외부 파일 목록(auto·git·tsc·go·file:<목록>)
@@ -235,7 +235,7 @@ class AuditScanner(ScanFileReader, ScanEvidenceBuilder, ScanResultBuilder):
         self._suppression_rows: list[dict] = []
         self._secrets: set[str] = set()
         self._suppressed_lines: set[tuple[str, int, str]] = set()
-        self.directives_seen: set[tuple[str, frozenset[str], str]] = set()  # 이번 점검에서 본 억제 주석(경로, 규칙, 사유)
+        self.directives_seen: set[tuple] = set()  # 이번 점검에서 본 억제 주석 식별자(policy_diff.directive_key)
         self.rules = get_active_rules(
             enabled=self.config.enabled_rules,
             disabled=self.config.disabled_rules,
@@ -266,11 +266,11 @@ class AuditScanner(ScanFileReader, ScanEvidenceBuilder, ScanResultBuilder):
                 continue  # 억제 주석이 있을 수 없는 파일은 구문 분석을 다시 하지 않는다
             sup = parse_suppressions(src)
             for d in sup.directives:
-                self.directives_seen.add((path, frozenset(d.ids), d.reason))
+                self.directives_seen.add(directive_key(path, d, src.lines))
             if self.directive_filter is not None:
                 trusted = []
                 for d in sup.directives:
-                    if self.directive_filter(path, d):
+                    if self.directive_filter(path, d, src.lines):
                         trusted.append(d)
                     else:
                         self._diagnostics.append(
@@ -302,7 +302,7 @@ class AuditScanner(ScanFileReader, ScanEvidenceBuilder, ScanResultBuilder):
                 self._suppressed_lines.add((v.file_path.as_posix(), v.line_number, v.rule_id))
                 self._suppression_rows.append({
                     "rule_id": v.rule_id, "path": v.file_path.as_posix(), "line": v.line_number, "severity": v.severity.value,
-                    "reason": limit(mask_secrets(redact_text(directive.reason)), 200), "until": str(directive.expires) if directive.expires else "", "scope": directive.kind,
+                    "reason": limit(mask_secrets(redact_text(directive.reason[:REASON_SCAN_CHARS])), 200), "until": str(directive.expires) if directive.expires else "", "scope": directive.kind,
                 })
             else:
                 kept.append(v)
@@ -430,7 +430,7 @@ class AuditScanner(ScanFileReader, ScanEvidenceBuilder, ScanResultBuilder):
             rule = sensitive.get(v.rule_id)
             secrets |= collect_secret_values(line) - rule.public_values(line) if rule is not None else collect_named_secrets(line)
         for v in violations:
-            full = redact_text(v.snippet_full or v.snippet, secrets)
+            full = redact_text((v.snippet_full or v.snippet)[:REDACT_WINDOW], secrets)
             v.snippet = limit(full, MAX_SNIPPET_LENGTH)
             v.snippet_full = ""
             v.message = limit(redact_text(v.message, secrets), MAX_MESSAGE_LENGTH)
@@ -489,6 +489,7 @@ class AuditScanner(ScanFileReader, ScanEvidenceBuilder, ScanResultBuilder):
         phases: dict[str, float] = {}
         self._phases = phases
         sources = self._read_sources()
+        self._flag_excluded_changes(sources)
         self._file_coverage = self._check_file_coverage(sources)
         files_by_language = Counter((s.lang.value if s.lang else s.kind) for s in sources)
         try:

@@ -311,7 +311,7 @@ class NullDereferenceRule(BaseRule):
             for m in re.finditer(r"\bre\.(match|search|fullmatch)\([^\n]*?\)\.(group|groups|start|end|span)\(", src.code_text):
                 line = src.code_text.count("\n", 0, m.start()) + 1
                 found.append(self.at_line(src, line, "re.match/search 결과가 None일 수 있는데 바로 .group()을 호출합니다.", confidence=Confidence.REVIEW))
-            for m in re.finditer(r"\.get\(\s*[^,()]+\)\.\w+", src.code_text):
+            for m in re.finditer(r"\.get\(\s*+[^,()]+\)\.\w+", src.code_text):
                 line = src.code_text.count("\n", 0, m.start()) + 1
                 found.append(self.at_line(src, line, ".get() 결과가 None일 수 있는데 바로 속성/메서드를 사용합니다.", severity=Severity.LOW, confidence=Confidence.REVIEW))
         if src.lang is Lang.JAVA:
@@ -355,7 +355,7 @@ class DebugCodeRule(BaseRule):
     patterns = [
         (re.compile(r"\.run\([^)]*debug\s*=\s*True|^\s*DEBUG\s*=\s*True\b|FLASK_DEBUG\s*=\s*['\"]?1|config\[['\"]DEBUG['\"]\]\s*=\s*True"), "디버그 모드가 켜져 있습니다.", Severity.HIGH),
         (re.compile(r"\bbreakpoint\(\)|\bpdb\.set_trace\(|\bimport\s+i?pdb\b|\bipdb\.set_trace"), "디버거 호출이 남아 있습니다.", Severity.MEDIUM),
-        (re.compile(r"^\s*debugger\s*;?\s*$"), "debugger 문이 남아 있습니다.", Severity.MEDIUM),
+        (re.compile(r"^\s*+debugger\s*+;?\s*+$"), "debugger 문이 남아 있습니다.", Severity.MEDIUM),
         (re.compile(r"\bphpinfo\(\)|\bvar_dump\(|\bprint_r\(|\bvar_export\("), "PHP 디버그 출력이 남아 있습니다.", Severity.MEDIUM),
         (re.compile(r"\bDebugger\.(Break|Launch)\(|UseDeveloperExceptionPage\(\)"), "개발자 예외 페이지/디버거가 켜져 있습니다.", Severity.MEDIUM),
         (re.compile(r"_\s+\"net/http/pprof\""), "pprof 디버그 엔드포인트가 노출될 수 있습니다.", Severity.HIGH),
@@ -462,7 +462,7 @@ class PrivateArrayExposureRule(BaseRule):
         params = method.child_by_field_name("parameters")
         names = set()
         for p in params.named_children if params is not None else []:
-            m = re.search(r"(\w+)\s*$", src.text_of(p))
+            m = re.search(r"(?<!\w)(\w+)\s*+$", src.text_of(p))
             if "[" in src.text_of(p) and m:
                 names.add(m.group(1))
         return names
@@ -475,7 +475,7 @@ class PrivateArrayExposureRule(BaseRule):
             text = src.text_of(child)
             head = text.split("=")[0].split(";")[0]
             if "private" in head and "[]" in head:
-                m = re.search(r"(\w+)\s*$", head.strip())
+                m = re.search(r"(?<!\w)(\w+)\s*+$", head.strip())
                 if m:
                     names.add(m.group(1))
         return names

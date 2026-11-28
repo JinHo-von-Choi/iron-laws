@@ -137,9 +137,14 @@ class IronLawsTools:
         scanner = AuditScanner.from_options(options)
         if fail_on:
             try:
-                scanner.config.fail_on = Severity(fail_on.upper())
+                requested = Severity(fail_on.upper())
             except ValueError as e:
                 raise ToolInputError("fail_on은 CRITICAL, HIGH, MEDIUM, LOW 중 하나여야 합니다") from e
+            order = ("LOW", "MEDIUM", "HIGH", "CRITICAL")
+            if order.index(requested.value) > order.index(scanner.config.fail_on.value):
+                # 에이전트가 실패 기준을 느슨하게 바꿔 통과를 만들지 못하게 한다. 더 엄격하게만 바꿀 수 있다
+                raise ToolInputError(f"fail_on은 프로젝트 설정({scanner.config.fail_on.value})보다 느슨하게 줄 수 없습니다")
+            scanner.config.fail_on = requested
             scanner.fail_on_source = "MCP 입력"
         return scanner.scan(), target
 
@@ -170,7 +175,7 @@ class IronLawsTools:
             "findings_total": len(report.violations),
             "findings": findings,
             "truncated": len(report.violations) > MAX_FINDINGS,
-            "diagnostics": [{"kind": d.kind, "severity": d.severity, "message": d.message} for d in report.diagnostics[:50]],
+            "diagnostics": [{"kind": d.kind, "severity": d.severity, "path": d.file_path, "message": d.message} for d in report.diagnostics[:50]],
         }
 
     def explain(self, rule_id: str) -> dict[str, Any]:

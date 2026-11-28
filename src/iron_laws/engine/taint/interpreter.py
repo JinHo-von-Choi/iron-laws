@@ -636,7 +636,7 @@ class _Flow:
             if callee == "range":
                 return state  # range()가 만드는 반복 변수는 정수라 문자열 주입 경로가 아니다
             if callee == "enumerate":
-                first = re.match(r"\s*\(?\s*([A-Za-z_]\w*)", self.src.text_of(left))
+                first = re.match(r"\s*+\(?\s*+([A-Za-z_]\w*)", self.src.text_of(left))
                 if first:
                     names = names - {first.group(1)}  # enumerate의 첫 값(순번)은 정수다
         if expr_tainted(self.src, right, set(state), self.cli, self.ctx):

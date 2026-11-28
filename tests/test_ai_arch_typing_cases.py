@@ -96,6 +96,8 @@ CASES = [
     ('cycle-js', 'ARC-203', {'a.js': 'import { b } from "./b";\n', 'b.js': 'import { a } from "./a";\n'}, {'a.js': [1]}),
     ('cycle-none', 'ARC-203', {'a.js': 'import { b } from "./b";\n', 'b.js': 'export const b = 1;\n'}, {}),
     ('cycle-ts-path-alias', 'ARC-203', {'tsconfig.json': '{"compilerOptions": {"baseUrl": ".", "paths": {"@/*": ["./*"]}}}\n', 'app/page.ts': 'import { db } from "@/server/db";\nexport const page = 1;\n', 'server/db.ts': 'import { page } from "@/app/page";\nexport const db = 1;\n'}, {'app/page.ts': [1]}),
+    # 별칭이 확장자까지 적은 파일(@/server/db.ts)을 가리켜도 점검이 멈추지 않고 순환을 찾는다
+    ('cycle-ts-path-alias-with-extension', 'ARC-203', {'tsconfig.json': '{"compilerOptions": {"baseUrl": ".", "paths": {"@/*": ["./*"]}}}\n', 'app/page.ts': 'import { db } from "@/server/db.ts";\nexport const page = 1;\n', 'server/db.ts': 'import { page } from "@/app/page.ts";\nexport const db = 1;\n'}, {'app/page.ts': [1]}),
     ('cycle-ts-package-not-alias', 'ARC-203', {'tsconfig.json': '{"compilerOptions": {"baseUrl": ".", "paths": {"@/*": ["./*"]}}}\n', 'app/page.ts': 'import React from "react";\nexport const page = 1;\n', 'react.ts': 'import { page } from "@/app/page";\n'}, {}),
     ('dup-exact', 'ARC-204', {'a.py': dup_body("clean_names", "names"), 'b.py': dup_body("normalize_labels", "labels")}, {'a.py': [1]}),
     ('dup-different', 'ARC-204', {'a.py': dup_body("clean_names", "names"), 'b.py': 'def other(x):\n    total = 0\n    for i in range(x):\n        total += i * 2\n        if total > 100:\n            break\n    print(total)\n    return total\n'}, {}),

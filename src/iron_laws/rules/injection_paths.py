@@ -260,7 +260,7 @@ class PathTraversalRule(SinkRule):
     PATH_CONVERSION = r"(?:toFile|toString|getPath|getAbsolutePath|getAbsoluteFile|getCanonicalPath|getCanonicalFile)"
     CONVERTED_TAIL_RE = re.compile(rf"\.\s*{PATH_CONVERSION}\s*\(\s*\)\s*$")
     # `path.toFile().getAbsolutePath()`처럼 변수 하나를 바꾸기만 한 식
-    CONVERTED_VARIABLE_RE = re.compile(rf"([A-Za-z_]\w*)(?:\s*\.\s*(?:{PATH_CONVERSION}|toPath|toAbsolutePath|normalize|toRealPath)\s*\(\s*\))+")
+    CONVERTED_VARIABLE_RE = re.compile(rf"(?<!\w)([A-Za-z_]\w*)(?:\s*+\.\s*+(?:{PATH_CONVERSION}|toPath|toAbsolutePath|normalize|toRealPath)\s*\(\s*\))+")
 
     def _path_object_text(self, text: str) -> bool:
         """식이 java.nio.file.Path 값이다: Path로 끝나는 호출이거나 Path.of·Paths.get 호출이고, 끝에서 문자열·File로 바꾸지 않는다"""

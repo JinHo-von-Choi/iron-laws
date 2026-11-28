@@ -9,6 +9,7 @@ from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
 
+from iron_laws.core.display import display_lines, display_text
 from iron_laws.core.gating import blocks
 from iron_laws.core.models import AuditReport, BaselineStatus, Confidence, Severity, Violation
 
@@ -36,8 +37,9 @@ def _print_diagnostics(report: AuditReport) -> None:
     errors = sum(1 for d in shown if d.severity == "error")
     console.print(Text(f"점검 진단: 오류 {errors}건 · 경고 {len(shown) - errors}건 (전체는 --format json의 diagnostics)", style="bold yellow" if not errors else "bold red"))
     for d in shown[:8]:
-        where = f"{d.file_path}:{d.line}: " if d.file_path and d.line else (f"{d.file_path}: " if d.file_path else "")
-        console.print(Text(f"  [{d.severity}] {where}{d.message}", style="red" if d.severity == "error" else "yellow"))
+        path = display_text(d.file_path) if d.file_path else ""
+        where = f"{path}:{d.line}: " if path and d.line else (f"{path}: " if path else "")
+        console.print(Text(f"  [{d.severity}] {where}{display_text(d.message)}", style="red" if d.severity == "error" else "yellow"))
     if len(shown) > 8:
         console.print(Text(f"  … 외 {len(shown) - 8}건", style="dim"))
 
@@ -103,8 +105,8 @@ def _first_steps(report: AuditReport) -> None:
     head = f"단계 {stage}에서 통과를 막는 지적부터 고치십시오." if stage else f"지적이 {report.summary.total_violations}건입니다. 먼저 아래 3건부터 고치십시오."
     lines.append(head + "\n", style="bold")
     for i, v in enumerate(picks, start=1):
-        lines.append(f"{i}. [{v.severity.value}] {v.rule_id} {v.file_path.as_posix()}:{v.line_number} ", style="bold")
-        lines.append(f"{v.plain or v.message}\n")
+        lines.append(f"{i}. [{v.severity.value}] {v.rule_id} {display_text(v.file_path.as_posix())}:{v.line_number} ", style="bold")
+        lines.append(f"{v.plain or display_text(v.message)}\n")
     lines.append(f"다음 명령: iron-laws fix-prompt {report.target_path} --limit 3   (코딩 AI에 붙여넣을 수정 지시문)", style="cyan")
     console.print(Panel(lines, title="먼저 할 일", expand=True))
 
@@ -188,12 +190,29 @@ def _print_summary(report: AuditReport) -> None:
     console.print(summary_table)
 
 
+def _policy_line(meta: dict) -> str:
+    """무엇을 빼고 점검했는지. 설정으로 뺀 파일·끈 규칙은 지적이 없다는 결과와 구분되어야 한다."""
+    config = meta.get("config") or {}
+    excluded = meta.get("excluded_summary") or {}
+    files = sum((excluded.get("files") or {}).values())
+    dirs = sum((excluded.get("directories") or {}).values())
+    skipped = [x for x in meta.get("skipped_files") or [] if not str(x.get("path", "")).startswith("(")]
+    disabled = len(config.get("disabled_rules") or [])
+    enabled = config.get("enabled_rules")
+    narrowed = f" · 켠 규칙만 {len(enabled)}개" if enabled else ""
+    return (
+        f"점검 범위: 제외 규칙 {len(config.get('excludes') or [])}개로 파일 {files}개·폴더 {dirs}개 제외 · "
+        f"건너뛴 파일 {len(skipped)}개 · 끈 규칙 {disabled}개{narrowed} (자세한 목록은 --format json의 excluded_summary·skipped_files)"
+    )
+
+
 def _print_scan_notes(report: AuditReport) -> None:
     """설정 출처, 신뢰 지표, 범위 제한, 기준선 대비 수치"""
     s = report.summary
     meta = report.metadata
     if meta.get("config_source"):
-        console.print(Text(f"설정: {meta['config_source']} (fail_on={meta.get('config', {}).get('fail_on', '?')}, 출처: {meta.get('fail_on_source', '기본값')})", style="dim"))
+        console.print(Text(f"설정: {display_text(meta['config_source'])} (fail_on={meta.get('config', {}).get('fail_on', '?')}, 출처: {meta.get('fail_on_source', '기본값')})", style="dim"))
+    console.print(Text(_policy_line(meta), style="dim"))
     if s.evaluated_rule_language_pairs:
         rate = f"{s.unverified_rule_language_rate:.0%}" if s.unverified_rule_language_rate is not None else "-"
         unknown = f"{s.analysis_unknown_rate:.0%}" if s.analysis_unknown_rate is not None else "-"
@@ -221,16 +240,16 @@ def _print_finding(index: int, v: Violation) -> None:
     grid.add_row(
         "지적 항목", Text(f"[{v.rule_id}] {v.rule_name} ({v.severity.value} · {label})", style=color)
     )
-    grid.add_row("위치", Text(f"{v.file_path}:{v.line_number}"))
+    grid.add_row("위치", Text(f"{display_text(v.file_path.as_posix())}:{v.line_number}"))
     grid.add_row(
         "적용 기준",
         Text(f"{v.gov_standard.standard_name} ({v.gov_standard.clause_id})" if v.gov_standard else BASIS_NONE),
     )
     # 소스 코드와 경로는 데이터다. Rich 마크업으로 해석되지 않도록 Text로 넘긴다
-    grid.add_row("코드", Text(v.snippet, style="dim red"))
-    grid.add_row("진단", Text(v.message))
+    grid.add_row("코드", Text(display_lines(v.snippet), style="dim red"))
+    grid.add_row("진단", Text(display_text(v.message)))
     if v.evidence:
-        grid.add_row("판단 근거", Text(" → ".join(f"{_ROLE.get(e.role, e.role)} {e.file_path}:{e.line}" for e in v.evidence)))
+        grid.add_row("판단 근거", Text(" → ".join(f"{_ROLE.get(e.role, e.role)} {display_text(e.file_path)}:{e.line}" for e in v.evidence)))
     if v.plain:
         grid.add_row("왜 문제인가", Text(v.plain))
     if v.how_to_fix:

@@ -53,8 +53,8 @@ class VersionRule(AiRule):
 
     java_patterns = {
         "pom": re.compile(r"<(?:java\.version|maven\.compiler\.(?:source|target|release)|release)>\s*(\d+(?:\.\d+)?)\s*<"),
-        "gradle": re.compile(r"sourceCompatibility\s*=?\s*['\"]?(?:JavaVersion\.VERSION_)?(\d+(?:[._]\d+)?)|JavaLanguageVersion\.of\(\s*(\d+)|jvmTarget\s*=\s*['\"](\d+)"),
-        "docker": re.compile(r"(?i)^\s*FROM\s+[^\n]*?(?:temurin|openjdk|corretto|zulu|jdk|jre|java)[:\-]?(\d{1,2})\b"),
+        "gradle": re.compile(r"sourceCompatibility\s*+=?\s*+['\"]?(?:JavaVersion\.VERSION_)?(\d+(?:[._]\d+)?)|JavaLanguageVersion\.of\(\s*(\d+)|jvmTarget\s*=\s*['\"](\d+)"),
+        "docker": re.compile(r"(?i)^\s*+FROM\s++[^\n]*?(?:temurin|openjdk|corretto|zulu|jdk|jre|java)[:\-]?(\d{1,2})\b"),
         "actions": re.compile(r"java-version\s*:\s*['\"]?(\d{1,2})\b"),
         "doc": re.compile(r"(?i)\b(?:Java|JDK|자바)\s*(\d{1,2})(?:\s*[/,]\s*(\d{1,2}))?"),
     }
@@ -149,7 +149,7 @@ class VersionRule(AiRule):
                     role = "fixed"
                     if kind == "doc":
                         tail = line[m.end():]
-                        if re.match(r"\s*(?:\+|이상|or later|and above|or newer)", tail, re.I) or re.search(r"(?:>=|최소|minimum|at least)\s*(?:Python|Java|JDK|Node(?:\.js)?)?\s*$", line[:m.start()], re.I):
+                        if re.match(r"\s*(?:\+|이상|or later|and above|or newer)", tail, re.I) or re.search(r"(?:>=|최소|minimum|at least)\s*+(?:Python|Java|JDK|Node(?:\.js)?)?\s*+$", line[:m.start()], re.I):
                             role = "minimum"
                         elif re.match(r"\s*(?:/|,)\s*\d", tail):
                             role = "supported"
@@ -253,7 +253,11 @@ class VersionRule(AiRule):
             text = src.text
             version = None
             if src.path.name == "pom.xml":
-                m = re.search(r"<parent>.*?spring-boot-starter-parent.*?<version>\s*([\d.]+)", text, re.DOTALL)
+                # parent 블록을 문자열 찾기로 먼저 자른다. 파일 전체에 `.*?`를 두 번 거는 정규식은 pom.xml 길이의 제곱만큼 걸린다
+                start = text.find("<parent>")
+                end = text.find("</parent>", start) if start >= 0 else -1
+                block = text[start:end] if end > start else ""
+                m = re.search(r"<version>\s*+([\d.]+)", block) if "spring-boot-starter-parent" in block else None
                 version = m.group(1) if m else None
             elif src.kind == "gradle":
                 m = re.search(r"org\.springframework\.boot['\"]\)?\s*version\s*['\"]([\d.]+)|springBootVersion\s*=\s*['\"]([\d.]+)", text)
@@ -337,7 +341,7 @@ def _eol_targets(project: ProjectContext):
         if src.is_test:
             continue
         if src.kind in ("docker", "compose"):
-            pattern = r"(?im)^\s*FROM\s+(?:--platform=\S+\s+)?(\S+)" if src.kind == "docker" else r"(?im)^\s*image\s*:\s*['\"]?([^\s'\"]+)"
+            pattern = r"(?im)^[ \t]*FROM\s+(?:--platform=\S+\s+)?(\S+)" if src.kind == "docker" else r"(?im)^[ \t]*image\s*:\s*['\"]?([^\s'\"]+)"
             for m in re.finditer(pattern, src.text):
                 hit = docker_product(m.group(1))
                 if hit:

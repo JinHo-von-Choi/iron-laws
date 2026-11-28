@@ -13,6 +13,7 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from iron_laws.core.display import display_text, md_inline
 from iron_laws.core.models import AuditReport, Violation
 from iron_laws.reporters.coverage import rule_item_ids
 from iron_laws.reporters.markdown import cost_section
@@ -59,10 +60,10 @@ def build_rows(report: AuditReport, rules) -> list[ItemRow]:
         row.findings = [v for _, v in sorted(pair for rule_id in set(rule_ids) for pair in findings_by_rule[rule_id])]
         for _, s in sorted(pair for rule_id in set(rule_ids) for pair in suppressions_by_rule[rule_id]):
             until = f", {s['until']}까지" if s.get("until") else ""
-            row.remaining.append(f"억제 {s['rule_id']} {s['path']}:{s['line']} — {s['reason'] or '(사유 없음)'}{until}")
+            row.remaining.append(f"억제 {s['rule_id']} {display_text(s['path'])}:{s['line']} — {display_text(s['reason'] or '(사유 없음)')}{until}")
         for v in row.findings:
             if v.approval_status == "approved":
-                row.remaining.append(f"승인 {v.rule_id} {v.file_path.as_posix()}:{v.line_number} — 승인 {v.approval_id}")
+                row.remaining.append(f"승인 {v.rule_id} {display_text(v.file_path.as_posix())}:{v.line_number} — 승인 {v.approval_id}")
         if not rule_ids:
             row.unchecked.append("수동 확인 필요(정적 점검으로 판단할 수 없는 항목)" if item.static_detectability == "C" else "점검 규칙 미탑재")
         for state, count in sorted(gaps.get(item_id, {}).items()):
@@ -119,7 +120,7 @@ def generate_mois_report(report: AuditReport, rules) -> str:
             continue
         md.append(f"### {r.item_id} {r.name}")
         for v in r.findings[:50]:
-            md.append(f"- [{v.severity.value}·{'확정' if v.confidence.value == 'CONFIRMED' else '확인 필요'}] `{v.file_path.as_posix()}:{v.line_number}` {v.rule_id} {v.message}")
+            md.append(f"- [{v.severity.value}·{'확정' if v.confidence.value == 'CONFIRMED' else '확인 필요'}] {md_inline(f'{v.file_path.as_posix()}:{v.line_number}')} {v.rule_id} {display_text(v.message)}")
         if len(r.findings) > 50:
             md.append(f"- 외 {len(r.findings) - 50}건(전체 목록은 JSON 보고서)")
         for line in r.remaining:
@@ -128,7 +129,7 @@ def generate_mois_report(report: AuditReport, rules) -> str:
     skipped = (report.metadata or {}).get("skipped_files") or []
     if skipped:
         md += ["## 점검하지 못한 파일", ""]
-        md += [f"- `{s.get('path')}`: {s.get('reason')}" for s in skipped[:100] if isinstance(s, dict)]
+        md += [f"- {md_inline(s.get('path'))}: {display_text(s.get('reason'))}" for s in skipped[:100] if isinstance(s, dict)]
         md.append("")
     return "\n".join(md) + "\n"
 
@@ -162,7 +163,7 @@ def write_mois_docx(report: AuditReport, rules, path: Path) -> None:
             continue
         doc.add_heading(f"{r.item_id} {r.name}", 2)
         for v in r.findings[:50]:
-            doc.add_paragraph(f"[{v.severity.value}] {v.file_path.as_posix()}:{v.line_number} {v.rule_id} {v.message}", style="List Bullet")
+            doc.add_paragraph(f"[{v.severity.value}] {display_text(v.file_path.as_posix())}:{v.line_number} {v.rule_id} {display_text(v.message)}", style="List Bullet")
         for line in r.remaining:
             doc.add_paragraph(f"잔존: {line}", style="List Bullet")
     doc.save(str(path))
@@ -199,7 +200,7 @@ def write_mois_hwpx(report: AuditReport, rules, path: Path) -> None:
             continue
         doc.add_heading(f"{r.item_id} {r.name}", 3)
         for v in r.findings[:50]:
-            doc.add_paragraph(f"• [{v.severity.value}] {v.file_path.as_posix()}:{v.line_number} {v.rule_id} {v.message}")
+            doc.add_paragraph(f"• [{v.severity.value}] {display_text(v.file_path.as_posix())}:{v.line_number} {v.rule_id} {display_text(v.message)}")
         if len(r.findings) > 50:
             doc.add_paragraph(f"• 외 {len(r.findings) - 50}건(전체 목록은 JSON 보고서)")
         for line in r.remaining:

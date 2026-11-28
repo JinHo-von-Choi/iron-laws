@@ -20,7 +20,7 @@ from iron_laws.core.models import (
     Severity,
     Violation,
 )
-from iron_laws.core.redaction import MAX_SNIPPET_LENGTH, limit, redact_text
+from iron_laws.core.redaction import MAX_SNIPPET_LENGTH, REDACT_WINDOW, limit, redact_text
 from iron_laws.engine.languages import Lang
 from iron_laws.engine.project import ProjectContext
 from iron_laws.engine.source import SourceFile
@@ -82,7 +82,7 @@ class BaseRule(ABC):
         column: int = 1,
     ) -> Violation:
         # 원문을 먼저 가린 뒤 길이를 제한한다. 자른 뒤에 가리면 잘린 비밀 조각이 남는다
-        full = redact_text(snippet.strip())
+        full = redact_text(snippet.strip()[:REDACT_WINDOW])
         if self.sensitive_snippet:
             full = mask_secrets(full, self.public_values(full))
         shown = limit(full, MAX_SNIPPET_LENGTH)

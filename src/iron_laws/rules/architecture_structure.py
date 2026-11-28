@@ -136,7 +136,7 @@ class LayeringRule(ArchRule):
         Lang.GO: re.compile(r"\bsql\.(Open|DB)\b|\bdb\.(Query|Exec|QueryRow|Get|Select)\w*\(|gorm\.|\.Raw\("),
         Lang.PHP: re.compile(r"mysqli_|->query\(|DB::|\bPDO\b"),
     }
-    js_db = re.compile(r"\bprisma\.|mongoose|\w+Model\.(find|create|update|delete)|\.query\(\s*[`'\"]|\bknex\(|sequelize|db\.(collection|query|run|all|get)\(|supabase\.from\(|firestore\(\)|\.collection\(|getFirestore|pool\.query|client\.query")
+    js_db = re.compile(r"\bprisma\.|mongoose|(?<!\w)\w+Model\.(find|create|update|delete)|\.query\(\s*[`'\"]|\bknex\(|sequelize|db\.(collection|query|run|all|get)\(|supabase\.from\(|firestore\(\)|\.collection\(|getFirestore|pool\.query|client\.query")
 
     def check(self, src: SourceFile) -> list[Violation]:
         if src.lang is None or src.root is None or src.is_test:
@@ -170,7 +170,7 @@ def _js_alias_index(project: ProjectContext, files: dict[str, SourceFile]):
 
     from iron_laws.engine import xfile_js
 
-    index = SimpleNamespace(js_aliases=[], config_errors=[], files=set(files))
+    index = SimpleNamespace(js_aliases=[], config_errors=[], files=dict(files))  # 경로 → 원본 파일(xfile_js가 언어를 본다)
     xfile_js.build(index, project.files)
     return index if index.js_aliases else None
 
@@ -193,10 +193,10 @@ class CircularDependencyRule(ArchRule):
     plain = "A가 B를 쓰고 B가 다시 A를 쓰는 순환 구조는 한쪽을 고치면 다른 쪽이 깨지고, 실행 순서에 따라 오류가 나기도 합니다. AI가 파일을 임의로 나누면 자주 생깁니다."
     how_to_fix = "공통으로 쓰는 부분을 제3의 모듈로 빼내거나, 의존 방향이 한쪽으로만 흐르도록(상위→하위) 인터페이스를 도입하세요."
 
-    py_import = re.compile(r"^\s*(?:from\s+(?P<from>\.*[\w.]*)\s+import\s+(?P<names>[^\n#]+)|import\s+(?P<imp>[\w., ]+))", re.MULTILINE)
-    js_import = re.compile(r"""(?:import\s+(?!type\b)[^'"\n]*?from\s*|import\s*\(\s*|require\(\s*|export\s+(?!type\b)[^'"\n]*?from\s*|import\s*)['"](?P<path>[^'"\n]+)['"]""")
-    java_pkg = re.compile(r"^\s*package\s+([\w.]+)\s*;", re.MULTILINE)
-    java_imp = re.compile(r"^\s*import\s+([\w.]+)\s*;", re.MULTILINE)
+    py_import = re.compile(r"^[ \t]*(?:from\s+(?P<from>\.*[\w.]*)\s+import\s+(?P<names>[^\n#]+)|import\s+(?P<imp>[\w., ]+))", re.MULTILINE)
+    js_import = re.compile(r"""(?:import\s++(?!type\b)[^'"\n]*?from\s*+|import\s*+\(\s*+|require\(\s*+|export\s++(?!type\b)[^'"\n]*?from\s*+|import\s*+)['"](?P<path>[^'"\n]+)['"]""")
+    java_pkg = re.compile(r"^[ \t]*package\s+([\w.]+)\s*;", re.MULTILINE)
+    java_imp = re.compile(r"^[ \t]*import\s+([\w.]+)\s*;", re.MULTILINE)
 
     def check(self, src: SourceFile) -> list[Violation]:
         return []

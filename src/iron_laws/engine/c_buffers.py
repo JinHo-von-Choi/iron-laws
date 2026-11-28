@@ -18,7 +18,7 @@ from iron_laws.engine.source import SourceFile
 from iron_laws.engine.taint.c_inputs import callee_names, expand_name
 
 ARRAY_DECL_TYPES = ("declaration",)
-_ALLOC_RE = re.compile(r"^\(?\s*(?:\(\s*[\w\s\*]+\)\s*)?(?:ALLOCA|alloca|_alloca|malloc|MALLOC|calloc)\s*\((.*)\)\s*\)?$", re.S)
+_ALLOC_RE = re.compile(r"^\(?\s*+(?:\(\s*+[\w\s\*]+\)\s*+)?(?:ALLOCA|alloca|_alloca|malloc|MALLOC|calloc)\s*+\((.*)\)\s*+\)?$", re.S)
 
 
 def c_int(src: SourceFile, text: str) -> int | None:

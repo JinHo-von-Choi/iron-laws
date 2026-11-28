@@ -234,6 +234,22 @@ def test_suppressed_finding_is_policy_excluded_not_clean(tmp_path: Path):
     assert point.state == "policy_excluded"
 
 
+
+def test_unclosed_quote_in_suppression_reason_does_not_stall_the_scan(tmp_path: Path):
+    import time
+
+    from iron_laws.core.masking import mask_secrets
+
+    reason = '"' + "\\a" * 40
+    code = FLASK + f"def f():\n    os.system('ls ' + request.args['d'])  # iron-laws: ignore[IL-504] {reason}\n"
+    started = time.monotonic()
+    report = _scan(tmp_path, {"a.py": code})
+    assert report.violations == []
+    assert time.monotonic() - started < 30  # 고치기 전에는 끝나지 않았다
+    started = time.monotonic()
+    mask_secrets("k = a" + " " * 20000 + "x#")  # 값과 꼬리가 공백을 나눠 갖지 않는다
+    assert time.monotonic() - started < 2
+
 # ---------------------------------------------------------------------------
 # 계약 파일과 차단 모드
 # ---------------------------------------------------------------------------

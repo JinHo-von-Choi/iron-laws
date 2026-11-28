@@ -130,7 +130,7 @@ class SessionPolicyRule(AiRule):
                     out.append((idx, value, "SESSION_COOKIE_AGE"))
                 m = re.search(r"PERMANENT_SESSION_LIFETIME\s*=\s*(?:\w+\.)?timedelta\(([^)]*)\)", line)
                 if m:
-                    kw = dict(re.findall(r"(\w+)\s*=\s*(\d+)", m.group(1)))
+                    kw = dict(re.findall(r"(?<!\w)(\w+)\s*+=\s*+(\d+)", m.group(1)))
                     seconds = int(kw.get("days", 0)) * 86400 + int(kw.get("hours", 0)) * 3600 + int(kw.get("minutes", 0)) * 60 + int(kw.get("seconds", 0))
                     out.append((idx, seconds, "PERMANENT_SESSION_LIFETIME"))
         if src.lang in JS_FAMILY:

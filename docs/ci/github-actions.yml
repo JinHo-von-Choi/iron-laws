@@ -8,6 +8,8 @@ jobs:
       security-events: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # PR 점검에서 기준 브랜치의 정책을 읽는다(--trusted-ref)
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
@@ -16,4 +18,8 @@ jobs:
       - uses: github/codeql-action/upload-sarif@v3
         with:
           sarif_file: iron-laws.sarif
-      - run: iron-laws check . --fail-on HIGH
+      # PR이 자기 브랜치의 설정·억제 주석으로 점검을 느슨하게 만들지 못하게 기준 브랜치의 정책으로 점검한다
+      - if: github.event_name == 'pull_request'
+        run: iron-laws check . --fail-on HIGH --trusted-ref origin/${{ github.base_ref }}
+      - if: github.event_name != 'pull_request'
+        run: iron-laws check . --fail-on HIGH

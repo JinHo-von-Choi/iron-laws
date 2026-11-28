@@ -49,7 +49,7 @@ def build(index, sources: list[SourceFile]) -> None:
 
 
 def _loose_json(text: str):
-    text = re.sub(r"(?m)^\s*//[^\n]*|/\*.*?\*/", "", text, flags=re.DOTALL)
+    text = re.sub(r"(?m)^[ \t]*//[^\n]*|/\*.*?\*/", "", text, flags=re.DOTALL)
     text = re.sub(r",(\s*[}\]])", r"\1", text)
     return json.loads(text)
 

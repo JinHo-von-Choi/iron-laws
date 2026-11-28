@@ -13,7 +13,7 @@ from pathlib import Path
 
 from iron_laws.deps.versions import normalize_name
 
-REQ_LINE = re.compile(r"^\s*([A-Za-z0-9][A-Za-z0-9._-]*)\s*(?:\[[^\]]*\])?\s*==\s*([A-Za-z0-9.!+_-]+)")
+REQ_LINE = re.compile(r"^\s*+([A-Za-z0-9][A-Za-z0-9._-]*)\s*+(?:\[[^\]]*\])?\s*+==\s*([A-Za-z0-9.!+_-]+)")
 
 
 def pyproject_direct(path: Path) -> set[str]:
@@ -60,7 +60,7 @@ def parse_pom(text: str) -> tuple[MavenDependency | None, list[MavenDependency]]
     props: dict[str, str] = {}
     prop_block = re.search(r"<properties>(.*?)</properties>", body, re.DOTALL)
     if prop_block:
-        props.update({k: v.strip() for k, v in re.findall(r"<([\w.\-]+)>\s*([^<]*?)\s*</\1>", prop_block.group(1))})
+        props.update({k: v.strip() for k, v in re.findall(r"<([\w.\-]+)>([^<]*)</\1>", prop_block.group(1))})
     parent = None
     pm = re.search(r"<parent>(.*?)</parent>", body, re.DOTALL)
     if pm:
@@ -101,7 +101,7 @@ def parse_pom(text: str) -> tuple[MavenDependency | None, list[MavenDependency]]
     return parent, deps
 
 
-GRADLE_DEP = re.compile(r"""(?m)^\s*(?:implementation|api|compile|runtimeOnly|compileOnly|testImplementation|annotationProcessor)\s*\(?\s*["']([\w.\-]+):([\w.\-]+)(?::([\w.\-+]+))?["']""")
+GRADLE_DEP = re.compile(r"""(?m)^[ \t]*(?:implementation|api|compile|runtimeOnly|compileOnly|testImplementation|annotationProcessor)\s*\(?\s*["']([\w.\-]+):([\w.\-]+)(?::([\w.\-+]+))?["']""")
 
 
 def parse_gradle(text: str) -> list[MavenDependency]:

@@ -35,7 +35,7 @@ WEB_SOURCE_RE = re.compile(
 ARCHIVE_IMPORT_RE = re.compile(
     r"\bimport\s+(?:static\s+)?(?:java\.util\.(?:zip|jar)|org\.apache\.commons\.compress|net\.lingala\.zip4j|org\.codehaus\.plexus\.archiver"
     r"|org\.apache\.tools\.(?:zip|tar)|javax\.mail|jakarta\.mail|org\.rauschig|de\.schlichtherle)"
-    r"|^\s*(?:import\s+(?:zipfile|tarfile)\b|from\s+(?:zipfile|tarfile)\s+import)"
+    r"|^[ \t]*(?:import\s+(?:zipfile|tarfile)\b|from\s+(?:zipfile|tarfile)\s+import)"
     r"|require\(\s*['\"](?:adm-zip|yauzl|unzipper|jszip|tar|tar-stream)['\"]\s*\)|from\s+['\"](?:adm-zip|yauzl|unzipper|jszip|tar|tar-stream)['\"]",
     re.MULTILINE,
 )
@@ -175,7 +175,7 @@ def _cs_request_source(src: SourceFile, at: Node | None) -> re.Pattern[str] | No
     def build() -> re.Pattern[str]:
         text = src.code_of(scope) if scope is not None else ""
         names = set(re.findall(r"\bHttpRequest(?:Base)?\s+([A-Za-z_]\w*)", text))
-        names |= set(re.findall(r"([A-Za-z_]\w*)\s*=\s*HttpContext\.Current\.Request\b", text))
+        names |= set(re.findall(r"(?<!\w)([A-Za-z_]\w*)\s*+=\s*+HttpContext\.Current\.Request\b", text))
         parts = [rf"\bHttpContext\.Current\.Request\.{_CS_REQUEST_MEMBERS}\b", r"\bConsole\.ReadLine\s*\("]
         if names:
             parts.append(rf"\b(?:{'|'.join(sorted(map(re.escape, names)))})\.{_CS_REQUEST_MEMBERS}\b")

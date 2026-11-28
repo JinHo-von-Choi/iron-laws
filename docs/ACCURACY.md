@@ -39,12 +39,25 @@ Java, JavaScript, Python, C#, Go, Rust, PHP, C/C++ 오픈소스 프로젝트 수
 
 | 프로젝트 | 새로 생긴 보안 지적 | 사라진 보안 지적 | 공개 API 모드에서 늘어나는 `확인 필요` |
 |---|---:|---:|---:|
-| WebGoat | 39 | 2 | 18 |
-| NodeGoat | 0 | 0 | 0 |
-| juice-shop | 3 | 0 | 11 |
+| WebGoat | 25 | 2 | 18 |
+| NodeGoat | 2 | 0 | 0 |
+| juice-shop | 4 | 0 | 11 |
 | spring-petclinic | 0 | 0 | 0 |
 
-- WebGoat의 새 지적 39건 가운데 37건은 1.13.0에서 넣은 인증·감사 규칙의 지적이다: AI-128(감사 기록 없음) 13, IL-532(시도 제한) 13, AI-123(비밀값 응답 노출) 5, AI-124(GET으로 상태 변경) 5, IL-525 1. 이 37건은 아직 사람이 분류하지 않았다.
+- WebGoat의 새 지적 25건 가운데 22건은 1.13.0에서 넣은 인증·감사 규칙의 지적이고, 모두 규칙의 정의에 맞는다. WebGoat는 실습용 앱이라, 맞는 지적이라도 고칠 대상이라는 뜻은 아니다.
+- IL-536(ReDoS 후보)이 네 프로젝트에서 4건을 낸다. NodeGoat `profile.js`의 `([0-9]+)+\#`는 지수 시간이고 NodeGoat가 ReDoS 실습으로 넣은 정규식이다. NodeGoat `session.js`의 `^[\S]+@[\S]+\.[\S]+$`, juice-shop `customizeApplication.ts`와 WebGoat `CrossSiteScriptingLesson5a.java`의 `.*`가 여럿 이어진 정규식은 다항 시간이다. 네 건 모두 구조 판정이 맞고, 요청 값이 닿는지는 확인하지 않았다.
+- 1.13.0 판정으로는 이 규칙들의 지적이 37건이었고 15건이 오탐이었다. 아래 오탐은 지금 판정에서 나오지 않는다.
+
+| 규칙 | 1.13.0 지적 | 맞는 지적 | 오탐 | 오탐 이유 |
+|---|---:|---:|---:|---|
+| AI-128 감사 기록 없음 | 13 | 9 | 4 | 경로 앞부분(`/PasswordReset/…`) 때문에 로그인 확인·보안 질문 조회 라우트 3건을 비밀번호 초기화로 봤다. 핸들러 이름이 `createNewUser`인 댓글 등록 1건 |
+| IL-532 시도 제한 없음 | 13 | 10 | 3 | 이름만 `login`이고 추측할 입력이 없다: 현재 사용자 이름만 보는 `/csrf/login`, 본문이 빈 `/InsecureLogin/login`, 서명된 JWT를 검증하는 `/JWT/secret` |
+| AI-123 비밀값 응답 노출 | 5 | 1 | 4 | 반환 형식 `PasswordStorageService.ArgonRecord`의 바깥 클래스 상수 `AUTHOR_PASSWORD`를 응답 필드로 봤다(2건). `JWTToken.secretKey`는 응답 형식에 있지만 이 라우트가 값을 넣지 않아 늘 비어 있다(2건) |
+| AI-124 GET으로 상태 변경 | 5 | 2 | 3 | `URI.create`, `MessageDigest.update`를 이름만 보고 상태 변경으로 봤다(확인 필요 2건). 실습 값을 담는 세션 속성 `basicAuth`를 로그인 사용자로 봤다(확정 1건) |
+| IL-525 인증 없음 | 1 | 0 | 1 | `/landing/**`는 들어온 요청을 받아 두는 공개 주소이고, 핸들러는 기록만 남기고 200을 돌려준다 |
+| 합계 | 37 | 22 | 15 | |
+
+- 맞는 지적 22건은 다음과 같다. AI-128은 관리자 비밀번호 초기화, 초기화 링크 발급·비밀번호 변경, 이체, 사용자 추가·가입이다. IL-532는 비밀번호나 보안 질문 답을 받아 확인하는 라우트다. AI-123은 요청으로 받은 `User`를 비밀번호 필드까지 그대로 돌려주는 경우다. AI-124는 GET으로 메일을 읽음 처리하는 `/mail`과 실습 진행을 초기화하는 `/service/restartlesson.mvc`다.
 - WebGoat IL-515 2건은 같은 줄의 판정이 바뀐 것이다(새로 생김·사라짐 각 2건). `SerializationHelper.java:23`은 데이터가 메서드 매개변수이고 프로젝트 안에 이 메서드를 부르는 곳이 없어 출처를 알 수 없으므로 `확인 필요`다. 요청 값을 역직렬화하는 `InsecureDeserializationTask.java:45`는 확정 CRITICAL이다.
 - juice-shop `server.ts:271`(`path.resolve`)·`:276`(`fs.readFile`)의 `확인 필요` 2건은 오탐이다. 정규화한 경로를 구분자 없이 `startsWith`로 기준 폴더와 비교해서 `확인 필요`로 냈지만, 경로가 `/`로 시작하는 `req.path`를 `path.normalize`로 정리한 값이라 기준 폴더 밖으로 나가지 못한다.
 - juice-shop `server.ts:617`의 AI-128은 비밀번호 변경 라우트(`/rest/user/change-password`)에 감사 기록이 없다는 지적으로, 규칙의 정의에 맞는다.
@@ -200,11 +213,12 @@ uv run python benchmarks/blueprint_ab.py work docs/benchmark_results/blueprint_a
 
 | 프로젝트 | 전체 지적 | 단계 없음 | prototype | launch | production |
 |---|---:|---|---|---|---|
-| WebGoat | 541 | 108 (IL-101 28, IL-501 18, IL-506 15) | 53 (IL-101 28, IL-501 17, IL-102 3) | 105 (IL-101 28, IL-501 17, IL-506 15) | 130 (IL-101 28, ARC-204 22, IL-501 18) |
-| NodeGoat | 43 | 9 (IL-503 3, IL-101 3, IL-504 1) | 6 (IL-503 3, IL-101 3) | 7 (IL-503 3, IL-101 3, IL-506 1) | 10 (IL-503 3, IL-101 3, OPS-103 1) |
-| juice-shop | 1,274 | 348 (IL-101 288, IL-501 13, IL-302 12) | 313 (IL-101 288, IL-501 13, IL-108 6) | 346 (IL-101 288, IL-501 13, IL-302 12) | 397 (IL-101 288, ARC-204 45, IL-501 13) |
+| WebGoat | 539 | 105 (IL-101 28, IL-501 18, IL-506 15) | 53 (IL-101 28, IL-501 17, IL-102 3) | 102 (IL-101 28, IL-501 17, IL-506 15) | 127 (IL-101 28, ARC-204 22, IL-501 18) |
+| NodeGoat | 45 | 9 (IL-503 3, IL-101 3, IL-504 1) | 6 (IL-503 3, IL-101 3) | 7 (IL-503 3, IL-101 3, IL-506 1) | 10 (IL-503 3, IL-101 3, OPS-103 1) |
+| juice-shop | 1,282 | 348 (IL-101 288, IL-501 13, IL-302 12) | 313 (IL-101 288, IL-501 13, IL-108 6) | 346 (IL-101 288, IL-501 13, IL-302 12) | 397 (IL-101 288, ARC-204 45, IL-501 13) |
 | spring-petclinic | 17 | 2 (IL-101 1, AI-106 1) | 1 (IL-101 1) | 2 (IL-101 1, OPS-102 1) | 3 (IL-101 1, OPS-102 1, AI-106 1) |
 
+- 저작권 머리말이 있는 JS 파일을 라이브러리 사본으로 보지 않고 점검하므로, WebGoat의 `static/` 아래 라이브러리 파일(`mode-java.js`, `bootstrap-slider.js` 등)에서 LOW 품질 지적이 더 나온다. 배포 파일 이름(`jquery-3.7.1.min.js`, `jquery.form.js`, `backbone-min.js`)은 지금도 건너뛴다. 프로젝트에 라이브러리를 복사해 두었다면 `excludes`에 그 폴더를 넣는다.
 - prototype은 비밀값과 확정 CRITICAL만 막아 단계 없음보다 적게 막는다. launch는 보안 규칙을 확정 지적만 심각도로 막으므로, 확인 필요 HIGH가 빠지고 운영 필수 항목(OPS-101·102)과 인증 없는 관리 라우트가 더해진다.
 - production의 ARC-204는 기준선 없이 센 값이다. 기준선을 쓰면 기준선에 없던 중복만 막는다.
 - IL-525는 관리 라우트(`admin_route` 표지)일 때만, ARC-207은 `architecture` 계약으로 판정한 위반(`contract` 표지)일 때만 단계 정책이 항상 막는다. 표지 없이 두 규칙을 막으면 juice-shop은 launch에서 IL-525 확인 필요 128건이, WebGoat는 production에서 폴더 이름으로 추정한 ARC-207 60건이 막혔다.

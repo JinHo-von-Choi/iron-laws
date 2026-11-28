@@ -27,6 +27,8 @@ iron-laws guidelines export -o 지침.md      # 코딩 에이전트 지침(CLAUD
 iron-laws check . --build-manifest git     # git 추적 파일과 대조해 빠진 파일과 이유 보기
 ```
 
+`--build-manifest tsc`는 점검 폴더의 `node_modules/.bin/tsc`를 먼저 실행합니다. 믿을 수 없는 저장소를 점검할 때는 `git`이나 `file:<목록>`을 쓰십시오. `git`·`go`는 시스템 PATH에 있는 것만 씁니다.
+
 ## 프로젝트 단계
 
 `stage`를 정하면 프로젝트 단계에 맞춰 통과를 막는 지적의 범주가 바뀝니다. 정하지 않으면 지금처럼 `fail_on` 이상 심각도의 지적이 막습니다.
@@ -137,7 +139,8 @@ limits:
 - 점검 폴더의 `.iron-laws.yml`을 씁니다. `--config 파일`로 지정하면 그 파일이 우선하고, `--search-parents`를 주면 상위 폴더에서도 찾습니다.
 - `fail_on`은 `--fail-on` 옵션, 설정 파일, 기본값(HIGH) 순으로 정합니다. 어느 것을 썼는지 보고서에 남습니다.
 - 설정 오류와 알 수 없는 키는 무시하지 않고 종료코드 2로 알립니다.
-- 압축·생성 파일은 점검하지 않고 보고서의 `skipped_files`에 이유와 함께 남깁니다.
+- 라이브러리 배포 파일 이름(`jquery-3.7.1.min.js`, `wysihtml5-0.3.0.js`, `backbone-min.js`)은 기본 제외처럼 건너뜁니다. 압축·생성 파일로 보이는 JS·CSS, 이진 글자가 든 파일, 크기 한도(`limits.max_file_bytes`)를 넘은 파일도 점검하지 않고 보고서의 `skipped_files`에 이유와 함께 남깁니다. 뒤의 세 가지는 내용으로 짐작한 것이라 원본 코드 파일이 여기에 걸리면 점검을 끝내지 못한 것으로 보고 종료코드 2로 끝냅니다. 정말 생성·제3자 파일이면 `excludes`에 경로를 넣으십시오. JSON·YAML 같은 자료 파일은 경고만 남깁니다.
+- Python·Java·Go·PHP 같은 언어 파일은 줄이 길어도 전체를 점검합니다. 2,000자를 넘는 줄은 줄 단위 규칙이 읽지 않고 구문 트리 규칙만 읽으며, 경고로 알립니다.
 - `limits.max_wall_seconds`를 넘으면 `scan_status`가 `incomplete`가 되고 종료코드는 2입니다. 명령행에서는 `--max-wall-seconds`로 덮어씁니다.
 - `.gitignore`에 걸리는 파일도 기본으로 점검합니다. `.env`처럼 비밀값이 들어가는 파일을 놓치지 않기 위해서입니다. 빼려면 `respect_gitignore: true`를 씁니다.
 - 프로젝트 구조 계약은 [ARCHITECTURE.md](ARCHITECTURE.md), 사용자 명세와 로그인 검사 구조(`auth`)·소속 경계(`tenancy`)·감사 기록(`audit`)·기준선 비교(`baseline`) 설정은 [CUSTOMIZATION.md](CUSTOMIZATION.md)에 있습니다.
@@ -165,6 +168,22 @@ jobs:
           sarif_file: iron-laws.sarif
       - run: iron-laws check . --fail-on HIGH
 ```
+
+PR 점검에서는 정책을 기준 브랜치에서 읽게 하십시오. PR이 자기 브랜치의 `.iron-laws.yml`에 `excludes`·`disabled_rules`를 더하거나 억제 주석을 달아 점검을 통과하지 못하게 하려는 것입니다.
+
+```yaml
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0          # 기준 브랜치를 함께 받는다
+      - if: github.event_name == 'pull_request'
+        run: iron-laws check . --fail-on HIGH --trusted-ref origin/${{ github.base_ref }}
+      - if: github.event_name != 'pull_request'
+        run: iron-laws check . --fail-on HIGH
+```
+
+- `--trusted-ref`를 주면 설정, 기준선, 승인 기록, 계약, 서명자 목록, `.gitignore`를 그 기준의 내용으로 읽고, 억제 주석은 기준에 있던 것만 적용합니다. 브랜치가 바꾼 정책은 적용하지 않고 무엇이 다른지 표준 오류로 알립니다. 정책을 바꾸려면 그 변경을 먼저 기준 브랜치에 넣습니다.
+- 기준 뒤에 바뀐 원본 코드 파일이 기본 제외 경로(`vendor`, `build`, `generated` 등)에 있으면 점검하지 못한 것으로 보고 종료코드 2로 끝냅니다. 그 폴더를 빼는 것이 맞으면 기준 브랜치의 `.iron-laws.yml` `excludes`에 경로를 적습니다.
+- PR은 워크플로 파일 자체도 바꿀 수 있습니다. 이 보호가 의미가 있으려면 `.github/workflows/`와 `.iron-laws.yml`을 CODEOWNERS나 브랜치 규칙으로 보호해야 합니다.
 
 GitLab은 `audit --format gitlab-codequality`로 merge request의 Code Quality 위젯에 지적을 표시합니다. 예시는 [ci/gitlab-ci.yml](ci/gitlab-ci.yml)에 있고, 기준선과 같은 지문을 쓰므로 코드가 같으면 같은 지적으로 이어집니다. pre-commit 설정은 [ci/pre-commit-config.yaml](ci/pre-commit-config.yaml)에 있습니다.
 

@@ -107,7 +107,9 @@ def custom_validator(callee: str, lang: Lang | None) -> tuple[int, bool, "Ctx"] 
     return None
 
 
-_CALL_NAME_RE = re.compile(r"([A-Za-z_$][\w$]*(?:\s*\.\s*[A-Za-z_$][\w$]*)*)\s*\(")
+# 이름 사슬의 머리에서만 시작한다(`a.b.c(`의 b·c 자리에서 다시 시작하지 않는다. `(x).f(`처럼 괄호 뒤 점에 이어진 이름은 머리다).
+# 사슬 중간의 모든 자리에서 다시 시작하면 긴 사슬에서 시간이 길이의 제곱으로 는다
+_CALL_NAME_RE = re.compile(r"(?<![\w$])(?<![\w$]\.)([A-Za-z_$][\w$]*+(?:\s*+\.\s*+[A-Za-z_$][\w$]*+)*+)\s*+\(")
 
 
 def custom_normalizer(text: str, lang: Lang | None) -> bool:

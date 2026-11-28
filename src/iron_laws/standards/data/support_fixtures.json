@@ -223,14 +223,14 @@
  },
  "AI-123": {
   "java": {
-   "negative": 2,
-   "positive": 2
+   "negative": 4,
+   "positive": 3
   }
  },
  "AI-124": {
   "java": {
-   "negative": 3,
-   "positive": 1
+   "negative": 5,
+   "positive": 2
   }
  },
  "AI-125": {
@@ -247,8 +247,8 @@
  },
  "AI-128": {
   "java": {
-   "negative": 1,
-   "positive": 2
+   "negative": 3,
+   "positive": 3
   }
  },
  "AIA-101": {
@@ -269,6 +269,12 @@
    "positive": 1
   }
  },
+ "AIA-110": {
+  "python": {
+   "negative": 3,
+   "positive": 2
+  }
+ },
  "ARC-201": {
   "python": {
    "negative": 1,
@@ -287,7 +293,7 @@
    "positive": 1
   },
   "kind:json": {
-   "negative": 2,
+   "negative": 3,
    "positive": 0
   },
   "python": {
@@ -296,7 +302,7 @@
   },
   "typescript": {
    "negative": 1,
-   "positive": 1
+   "positive": 2
   }
  },
  "ARC-204": {
@@ -657,6 +663,20 @@
   "python": {
    "negative": 3,
    "positive": 1
+  }
+ },
+ "IL-308": {
+  "java": {
+   "negative": 1,
+   "positive": 1
+  },
+  "javascript": {
+   "negative": 0,
+   "positive": 1
+  },
+  "python": {
+   "negative": 3,
+   "positive": 3
   }
  },
  "IL-501": {
@@ -1037,8 +1057,8 @@
    "positive": 1
   },
   "java": {
-   "negative": 1,
-   "positive": 1
+   "negative": 2,
+   "positive": 2
   },
   "javascript": {
    "negative": 1,
@@ -1103,7 +1123,7 @@
  },
  "IL-532": {
   "java": {
-   "negative": 1,
+   "negative": 3,
    "positive": 2
   },
   "javascript": {
@@ -1143,6 +1163,24 @@
   "java": {
    "negative": 1,
    "positive": 2
+  }
+ },
+ "IL-536": {
+  "java": {
+   "negative": 1,
+   "positive": 1
+  },
+  "javascript": {
+   "negative": 1,
+   "positive": 1
+  },
+  "php": {
+   "negative": 1,
+   "positive": 1
+  },
+  "python": {
+   "negative": 2,
+   "positive": 3
   }
  },
  "OPS-101": {

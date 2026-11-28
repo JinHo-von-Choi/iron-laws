@@ -61,7 +61,7 @@ class UnboundedQueryRule(PerfRule):
         "고친 뒤에는 데이터를 10건과 1,000건 넣은 시험에서 응답 개수가 페이지 크기를 넘지 않는지 확인하세요."
     )
     all_call = re.compile(r"(?:^|\.)(fetchall|findAll|findMany)$")
-    orm_all = re.compile(r"(?i)(objects|query|session|repo\w*|repository|\w*Repository)\b.*\.all$|\.objects\.all$|\.query\.all$")
+    orm_all = re.compile(r"(?i)(objects|query|session|repo\w*|repository|(?<!\w)\w*Repository)\b.*\.all$|\.objects\.all$|\.query\.all$")
 
     def check(self, src: SourceFile) -> list[Violation]:
         if not self.usable(src):

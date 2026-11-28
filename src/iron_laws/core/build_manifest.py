@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from iron_laws.core.config import ConfigError
+from iron_laws.core.git_safe import git_command, run_git
 
 SOURCES = ("auto", "git", "tsc", "go")
 MAX_LISTED_PATHS = 200
@@ -54,9 +55,21 @@ def _run(command: list[str], cwd: Path) -> str:
     return done.stdout
 
 
+# 점검 대상 폴더 안의 실행 파일을 쓰는 도구. git·go는 시스템 PATH에서만 찾는다(점검 대상이 넣어 둔 node_modules/.bin/git을 실행하지 않는다).
+# tsc는 프로젝트에 설치한 컴파일러로 파일 목록을 만드는 것이 목적이라 node_modules/.bin을 먼저 본다. 믿을 수 없는 저장소에는 쓰지 않는다
+PROJECT_LOCAL_TOOLS = frozenset({"tsc"})
+
+
+def _git_ok(root: Path, args: list[str]) -> bool:
+    try:
+        return run_git(args, root, timeout=COMMAND_TIMEOUT).returncode == 0
+    except (OSError, subprocess.SubprocessError):  # iron-laws: ignore[IL-301] git이 실행되지 않으면 저장소가 아닌 것으로 보고, 호출자가 그 사유를 설정 오류로 알린다
+        return False
+
+
 def _tool(name: str, root: Path) -> str:
     local = root / "node_modules" / ".bin" / name
-    found = str(local) if local.is_file() else shutil.which(name)
+    found = str(local) if name in PROJECT_LOCAL_TOOLS and local.is_file() else shutil.which(name)
     if found is None:
         raise ConfigError(f"{name}을(를) 찾지 못해 파일 목록을 만들 수 없습니다")
     return found
@@ -65,12 +78,13 @@ def _tool(name: str, root: Path) -> str:
 def listed_files(root: Path, source: str) -> tuple[str, list[str]]:
     """(실제로 쓴 목록 종류, 점검 폴더 기준 상대 경로 또는 절대 경로 목록). source가 file:<경로>면 그 파일의 줄 목록을 쓴다."""
     if source == "auto":
-        if shutil.which("git") and subprocess.run(["git", "-C", str(root), "rev-parse", "--is-inside-work-tree"], capture_output=True).returncode == 0:
+        if shutil.which("git") and _git_ok(root, ["rev-parse", "--is-inside-work-tree"]):
             source = "git"
         else:
             raise ConfigError("auto: git 저장소가 아니어서 파일 목록을 정하지 못했습니다. --build-manifest로 tsc·go·file:<목록>을 주십시오")
     if source == "git":
-        return "git", [p for p in _run([_tool("git", root), "-C", str(root), "ls-files", "-z", "--cached"], root).split("\0") if p]
+        _tool("git", root)
+        return "git", [p for p in _run(git_command(["ls-files", "-z", "--cached"], root), root).split("\0") if p]
     if source == "tsc":
         out = _run([_tool("tsc", root), "--listFilesOnly", "-p", str(root)], root)
         return "tsc", [line.strip() for line in out.splitlines() if line.strip()]
@@ -87,7 +101,7 @@ def listed_files(root: Path, source: str) -> tuple[str, list[str]]:
     raise ConfigError(f"알 수 없는 파일 목록 종류: {source} (auto·git·tsc·go·file:<목록>)")
 
 
-def _exclude_pattern(root: Path, rel: Path, match_exclude: Callable[[Path], str | None]) -> str | None:
+def exclude_pattern(root: Path, rel: Path, match_exclude: Callable[[Path], str | None]) -> str | None:
     """파일이나 그 상위 폴더 가운데 처음으로 제외 설정에 걸린 패턴. 점검은 제외 폴더 안으로 내려가지 않으므로 상위 폴더도 본다."""
     for depth in range(1, len(rel.parts) + 1):
         pattern = match_exclude(root.joinpath(*rel.parts[:depth]))
@@ -128,7 +142,7 @@ def classify(
             status = "skipped"
         elif not absolute.is_file():
             status = "missing"
-        elif pattern := _exclude_pattern(root, rel, match_exclude):
+        elif pattern := exclude_pattern(root, rel, match_exclude):
             status = "excluded"
             result.examples.setdefault(f"excluded:{pattern}", []).append(key)
         elif not included(absolute):

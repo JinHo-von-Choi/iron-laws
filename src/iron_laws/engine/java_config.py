@@ -39,7 +39,7 @@ def parse_properties(text: str) -> dict[str, str]:
         pending = ""
         if not line or line[0] in "#!":
             continue
-        m = re.match(r"((?:\\.|[^=:\s])+)\s*[=:\s]\s*(.*)$", line)
+        m = re.match(r"((?:\\.|[^=:\s\\])++)(?:\s*+[=:]|\s++)\s*+(.*)$", line)
         if m:
             values[m.group(1).replace("\\", "")] = m.group(2)
     return values

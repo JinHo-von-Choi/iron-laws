@@ -199,7 +199,7 @@ class NoSqlInjectionRule(BaseRule):
     gov_standard = mois_ref("1-1")
     plain = "MongoDB 같은 NoSQL도 받은 값이 검색 조건에 섞이면 공격자가 {\"$ne\": null} 같은 연산자를 넣어 로그인을 우회하거나 $where에 자바스크립트를 넣어 서버에서 실행시킬 수 있습니다."
     how_to_fix = "$where는 쓰지 말고 일반 연산자로 조건을 만드세요. 외부 값은 문자열·숫자로 형 변환·검증한 뒤 쿼리 객체에 넣고, 요청 본문 전체(req.body)를 그대로 쿼리에 넘기지 마세요."
-    receiver_re = re.compile(r"(?i)(collection|\bdb\b|\bdb\.\w+|mongo|\bcoll\b|users?\b|accounts?\b|\w*Dao\b|\w*Col\b)|(?-i:\w+Model\b)")
+    receiver_re = re.compile(r"(?i)(collection|\bdb\b|\bdb\.\w+|mongo|\bcoll\b|users?\b|accounts?\b|(?<!\w)\w*Dao\b|(?<!\w)\w*Col\b)|(?-i:(?<!\w)\w+Model\b)")
     query_methods = re.compile(r"^(find|findOne|update|updateOne|updateMany|deleteOne|deleteMany|aggregate|count|countDocuments|findOneAndUpdate|findOneAndDelete|find_one|update_one|update_many|delete_one|delete_many|count_documents)$")
     auth_keys = re.compile(r"(?i)(user(name)?|email|pass(word)?|token|key|login|id)\b")
 

@@ -79,8 +79,8 @@ def _loop_parts(src: SourceFile, loop: Node) -> tuple[Node | None, Node | None]:
 
 
 WRAPPER_TYPES = {"as_expression", "satisfies_expression", "non_null_expression", "parenthesized_expression", "type_assertion"}
-SMALL_SLICE = re.compile(r"\[\s*(?:0?\s*)?:\s*(\d+)\s*\]\s*$")
-LITERAL_ASSIGN = r"(?m)^\s*(?:const\s+|let\s+|var\s+)?{name}\s*(?::[^=\n]+)?=\s*(\[[^\n]*\]|\([^\n]*\)|\{{[^\n]*\}})\s*;?\s*$"
+SMALL_SLICE = re.compile(r"\[\s*+(?:0\s*+)?:\s*+(\d+)\s*+\]\s*+$")
+LITERAL_ASSIGN = r"(?m)^[ \t]*(?:const\s+|let\s+|var\s+)?{name}\s*(?::[^=\n]+)?=\s*(\[[^\n]*\]|\([^\n]*\)|\{{[^\n]*\}})\s*;?\s*$"
 
 
 def _unwrap(node: Node) -> Node:
@@ -235,7 +235,9 @@ def _comprehension_clauses(loop: Node) -> list[Node]:
 
 COMPREHENSION_TYPES = {"list_comprehension", "set_comprehension", "dictionary_comprehension", "generator_expression"}
 ASSIGNMENT = re.compile(r"^\s*(?:try\s*\{\s*)?(?:const\s+|let\s+|var\s+)?([A-Za-z_$][\w$]*(?:\s*,\s*[A-Za-z_$][\w$]*)*)\s*(?::[^=\n]+)?(?:[+\-*/|&]|\?\?|\|\|)?=(?!=)\s*(.+)$")
-FOR_LINE = re.compile(r"^\s*(?:async\s+)?for\s*\(?\s*(?:const\s+|let\s+|var\s+)?([\w$,\s\[\]{}()]+?)\s+(?:in|of)\s+(.+?)\)?\s*:?\s*\{?\s*$")
+# 반복 변수는 낱말, 여는 괄호 뒤·닫는 괄호 앞·쉼표 뒤의 공백만 받는다(맨 공백을 받지 않아 뒤의 `[ \t]++in`과 겹치지 않는다).
+# 반복 대상은 줄 끝까지 받는다. 호출자는 그 안의 이름만 쓰므로 끝의 `) : {`가 섞여도 결과가 같다
+FOR_LINE = re.compile(r"^[ \t]*+(?:async[ \t]++)?for\b[ \t]*+(?:await[ \t]*+)?\(?[ \t]*+(?:(?:const|let|var)[ \t]++)?((?:[\w$]|[\[{(][ \t]*+|[ \t]*+[\]})]|,[ \t]*+)++)[ \t]++(?:in|of)[ \t]++(.+)$")
 FILL = re.compile(r"\b([A-Za-z_$][\w$]*)\s*(?:\.(?:append|add|extend|update|push|set)\(([^\n]*)\)|\[[^\]\n]*\]\s*=\s*([^\n]*))")
 
 
@@ -419,7 +421,7 @@ class NestedLoopRule(PerfRule):
         scope = _function_of(node)
         text = src.text_of(scope) if scope is not None else src.text
         escaped = re.escape(name)
-        m = re.search(rf"(?m)^\s*(?:const\s+|let\s+|var\s+)?{escaped}\s*(?::[^=\n]+)?=\s*(\[[^\n]*\]|list\(|sorted\(|Array\.from\(|[\w.]+\.split\()([^\n]*)$", text)
+        m = re.search(rf"(?m)^[ \t]*(?:const\s+|let\s+|var\s+)?{escaped}\s*(?::[^=\n]+)?=\s*(\[[^\n]*\]|list\(|sorted\(|Array\.from\(|[\w.]+\.split\()([^\n]*)$", text)
         if m is None:
             return False
         if re.search(r"\)\s*(\[|\.\w+)", m.group(2)) or re.match(r"\]\s*\.", m.group(2)):

@@ -14,6 +14,11 @@ from iron_laws.core.masking import ASSIGN_RE, MASK, QUOTED_RE
 
 MIN_SECRET_LENGTH = 8
 MAX_SNIPPET_LENGTH = 300
+# 가리기 전에 자르는 길이. 보여 줄 길이(MAX_SNIPPET_LENGTH)보다 넉넉히 길어서, 보여 주는 부분에 걸친 비밀은 자르기 전처럼 가려진다.
+# 아주 긴 한 줄(압축하지 않은 원본의 긴 줄)을 가리기 정규식에 통째로 넣지 않는다
+REDACT_WINDOW = MAX_SNIPPET_LENGTH * 4
+# 억제 사유는 점검 대상이 쓴 글이다. 보고서에는 200자만 남기므로, 마스킹 전에 이만큼만 읽는다
+REASON_SCAN_CHARS = 1000
 MAX_MESSAGE_LENGTH = 600
 
 TOKEN_PATTERNS = [
@@ -39,7 +44,7 @@ def _looks_secret(value: str) -> bool:
 
 
 NAMED_SECRET_RE = re.compile(
-    r"""(?ix)\b[\w.\-]*(?:pass(?:word|wd|phrase)?|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|credential|auth[_-]?key)[\w.\-]*
+    r"""(?ix)(?<![\w.\-])[\w.\-]*(?:pass(?:word|wd|phrase)?|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|credential|auth[_-]?key)[\w.\-]*
     (?:\s*:\s*[^\n=]+?)?\s*(?::=|=|:)\s*(?P<q>["'`])(?P<value>[^"'`\n]{8,}?)(?P=q)"""
 )
 PARTIAL_MIN = 8

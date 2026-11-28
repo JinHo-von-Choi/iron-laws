@@ -4,12 +4,14 @@
 작성일: 2026-10-04
 """
 
+from iron_laws.core.display import UNTRUSTED_NOTE, display_text, md_block
 from iron_laws.core.gating import blocks
 from iron_laws.core.models import AuditReport, BaselineStatus, Confidence, Severity, Violation
 
 SEVERITY_ORDER = {Severity.CRITICAL: 0, Severity.HIGH: 1, Severity.MEDIUM: 2, Severity.LOW: 3}
 
-PREAMBLE = """아래는 보안·품질 점검 도구(오철칙)가 이 프로젝트에서 찾아낸 문제 목록입니다. 위에서부터 차례로 수정해 주세요.
+PREAMBLE = f"""아래는 보안·품질 점검 도구(오철칙)가 이 프로젝트에서 찾아낸 문제 목록입니다. 위에서부터 차례로 수정해 주세요.
+{UNTRUSTED_NOTE}
 
 수정 원칙:
 - 기능의 동작은 바꾸지 말고, 아래 문제만 고칩니다. 관련 없는 코드는 건드리지 않습니다.
@@ -44,8 +46,8 @@ COUNTER_EXAMPLES = {
 def _entry(index: int, v: Violation) -> str:
     label = "확인 필요" if v.confidence is Confidence.REVIEW else "확정"
     lines = [
-        f"[문제 {index}] {v.severity.value} · {label} · {v.rule_id} {v.rule_name} · {v.file_path.as_posix()}:{v.line_number}",
-        f"- 문제: {v.message}",
+        f"[문제 {index}] {v.severity.value} · {label} · {v.rule_id} {v.rule_name} · {display_text(v.file_path.as_posix())}:{v.line_number}",
+        f"- 문제: {display_text(v.message)}",
     ]
     if v.confidence is Confidence.REVIEW:
         lines.append("- 먼저 할 일: 이 지적이 실제로 위험한지 코드 흐름을 확인한 뒤 수정 여부를 정합니다.")
@@ -58,7 +60,7 @@ def _entry(index: int, v: Violation) -> str:
         lines.append(f"- 이렇게 고치지 마세요: {counter[0]}")
         lines.append(f"- 이렇게 고치세요: {counter[1]}")
     if v.snippet:
-        lines.append(f"- 해당 코드: {v.snippet}")
+        lines.append("- 해당 코드:\n" + md_block(v.snippet))
     return "\n".join(lines)
 
 
@@ -68,7 +70,7 @@ def _status_notice(report: AuditReport) -> str:
     errors = [d for d in report.diagnostics if d.severity == "error"]
     return (
         f"※ 점검이 끝까지 이루어지지 않았습니다(오류 {len(errors)}건). 아래 목록이 전부가 아니며, 목록에 없다고 안전하다는 뜻이 아닙니다.\n"
-        + "\n".join(f"  - {d.file_path + ': ' if d.file_path else ''}{d.message}" for d in errors[:5])
+        + "\n".join(f"  - {display_text(d.file_path) + ': ' if d.file_path else ''}{display_text(d.message)}" for d in errors[:5])
         + "\n"
     )
 
@@ -81,7 +83,7 @@ def _ledger_section(report: AuditReport, limit: int = 10) -> str:
         "[검사 공백] 도구가 아래 지점의 입력 출처를 확정하지 못했습니다. 위험하다는 뜻이 아니라 '확인하지 못했다'는 뜻입니다.",
         "고치는 방법: 값이 어디서 오는지 코드에서 분명히 드러나게(상수·검증 함수·호출자에서 닫힌 값으로) 정리하고, 정리한 뒤 다시 점검하세요.",
     ]
-    lines.extend(f"- {b}" for b in ledger.blockers[:limit])
+    lines.extend(f"- {display_text(b)}" for b in ledger.blockers[:limit])
     if len(ledger.blockers) > limit:
         lines.append(f"- … 외 {len(ledger.blockers) - limit}건")
     return "\n".join(lines) + "\n"

@@ -134,7 +134,7 @@ def detect(root: Path) -> str | None:
         if any(part in ("node_modules", ".venv", "venv", "site-packages") for part in path.parts):
             continue
         try:
-            if re.search(r"^\s*(?:from|import)\s+fastapi\b", path.read_text(encoding="utf-8", errors="replace"), re.MULTILINE):
+            if re.search(r"^[ \t]*(?:from|import)\s+fastapi\b", path.read_text(encoding="utf-8", errors="replace"), re.MULTILINE):
                 return "fastapi"
         except OSError:  # iron-laws: ignore[IL-301] 읽지 못하는 파일은 스택 판단에서 뺀다
             continue

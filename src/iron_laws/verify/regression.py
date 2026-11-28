@@ -14,13 +14,14 @@ import json
 import re
 import secrets
 import shutil
-import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, NamedTuple
 
+from iron_laws.core.git_safe import run_git
 from iron_laws.core.redaction import limit, redact_text
 from iron_laws.verify.harness_template import HARNESS_SOURCE
+from iron_laws.verify.patchfile import apply_env
 from iron_laws.verify.receipt import CheckResult, CheckState
 from iron_laws.verify.regression_spec import RegressionSpec, load_spec
 from iron_laws.verify.runner import RunLimits, Runner
@@ -172,7 +173,7 @@ def build_mutants(candidate: Path, patch_text: str, target_file: str, work: Path
         shutil.copytree(candidate, directory, symlinks=True)
         patch_file = work / f"mutant-hunk-{index}.diff"
         patch_file.write_text(hunk_patch, encoding="utf-8")
-        applied = subprocess.run(["git", "apply", "-R", "--whitespace=nowarn", str(patch_file)], cwd=directory, capture_output=True, text=True, timeout=60)  # noqa: S603, S607
+        applied = run_git(["apply", "-R", "--whitespace=nowarn", str(patch_file)], directory, text=True, env=apply_env(directory), timeout=60)
         mutant = Mutant("hunk_reverse", f"수정 {description}를 되돌림", directory)
         if applied.returncode != 0:
             mutant.valid, mutant.problem = False, "되돌리는 patch를 적용하지 못했다"

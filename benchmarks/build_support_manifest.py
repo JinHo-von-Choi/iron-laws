@@ -35,6 +35,7 @@ CASE_SOURCES = [
     ("tests.test_support_cells", "CASES"),
     ("tests.test_auth_flow_cases", "CASES"),
     ("tests.test_operations_cases", "CASES"),
+    ("tests.test_hardening_rule_cases", "CASES"),
 ]
 ALIASES = {"tsx": "typescript"}
 

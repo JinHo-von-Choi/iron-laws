@@ -13,6 +13,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from iron_laws.core.config import IronLawsConfig
+from iron_laws.core.git_safe import run_git
 from iron_laws.core.scanner import AuditScanner
 from iron_laws.engine.ast_tools import iter_functions
 from iron_laws.engine.languages import Lang
@@ -96,13 +97,7 @@ def _has_test(module: SourceFile, tests: list[SourceFile], test_names: set[str])
 def _git_change_counts(root: Path, commits: int) -> Counter:
     """최근 커밋에서 파일이 몇 번 바뀌었는지 센다. git 이력이 없으면 빈 결과를 낸다."""
     try:
-        out = subprocess.run(
-            ["git", "-C", str(root), "log", f"-{commits}", "--name-only", "--pretty=format:"],
-            capture_output=True,
-            text=True,
-            timeout=20,
-            check=False,
-        )
+        out = run_git(["log", f"-{commits}", "--name-only", "--pretty=format:"], root, text=True, timeout=20)
     except (OSError, subprocess.SubprocessError):  # iron-laws: ignore[IL-301] git이 없거나 실패하면 변경 빈도 없이 진단하며, 빈 집계가 곧 정보 없음을 뜻한다
         return Counter()
     if out.returncode != 0:

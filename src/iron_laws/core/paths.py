@@ -42,14 +42,16 @@ def is_test_path(rel_path: Path) -> bool:
         return True
     return any(fnmatch.fnmatch(rel_path.name, pat) for pat in TEST_FILE_PATTERNS)
 
-VENDOR_BANNER_RE = re.compile(r"@license|Copyright\s*\(c\)|Licensed under|MIT License|\bv\d+\.\d+\.\d+|@version|\bjQuery\b|\bBootstrap\b", re.IGNORECASE)
-VENDOR_NAME_RE = re.compile(r"(?i)^(jquery[\w.\-]*|bootstrap[\w.\-]*|ace|angular[\w.\-]*|d3[\w.\-]*|lodash[\w.\-]*|moment[\w.\-]*|popper[\w.\-]*|highlight[\w.\-]*)\.js$")
+# 라이브러리 배포 파일 이름. 기본 제외(*.min.js)와 같은 경로 규칙이라 내용은 보지 않는다(저작권 머리말은 일반 파일에도 흔하다).
+# 알려진 라이브러리 이름 뒤에 점으로 이은 플러그인 이름·버전·min만 오는 것(jquery-3.7.1.min.js, jquery.form.js), 이름에 버전을 붙인 배포 파일(wysihtml5-0.3.0.js),
+# `-min.js`로 끝나는 압축본(backbone-min.js)이다. lodash-helpers.js·app.js 같은 일반 파일은 맞지 않는다
+VENDOR_NAME_RE = re.compile(
+    r"(?i)^(?:(?:jquery|bootstrap|ace|angular|d3|lodash|moment|popper|highlight|underscore|backbone|handlebars|modernizr)(?:\.[a-z][\w-]*)*(?:[.-]v?\d+(?:\.\d+)*)?(?:[.-]min)?"
+    r"|[a-z][a-z0-9_.-]*?[.-]v?\d+\.\d+(?:\.\d+)*(?:[.-]min)?"
+    r"|[\w.-]+-min)\.js$"
+)
 
 
-def looks_vendored_js(rel_path: Path, content: str) -> bool:
-    """제3자 라이브러리를 복사해 둔 JS 파일로 보이는지 판정한다."""
-    if rel_path.suffix.lower() not in (".js", ".mjs", ".css"):
-        return False
-    if VENDOR_NAME_RE.match(rel_path.name):
-        return True
-    return len(content) >= 15_000 and bool(VENDOR_BANNER_RE.search(content[:800]))
+def looks_vendored_js(rel_path: Path) -> bool:
+    """제3자 라이브러리 배포 파일을 복사해 둔 JS로 보이는지 파일 이름으로만 판정한다(내용의 머리말은 보지 않는다)."""
+    return rel_path.suffix.lower() == ".js" and bool(VENDOR_NAME_RE.match(rel_path.name))

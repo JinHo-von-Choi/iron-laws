@@ -200,7 +200,7 @@ def _statement_of(node: Node) -> Node:
     return node
 
 
-def _map_get_is_literal(src: SourceFile, call: Node, declaration: Node, operations: list[Node], block: Node, key) -> bool:
+def _map_get_is_literal(src: SourceFile, call: Node, declaration: Node, operations: list[Node], block: Node, key, *, standard: bool) -> bool:
     """지역 Map에 상수 키로 put·remove·clear만 했을 때 get(상수 키)의 값이 리터럴이면 True"""
     if key is UNKNOWN:
         return False
@@ -220,6 +220,8 @@ def _map_get_is_literal(src: SourceFile, call: Node, declaration: Node, operatio
             entries.pop(op_key, None)
         elif method == "clear" and not op_args:
             entries = {}
+        elif standard and method == "get" and len(op_args) == 1 and op_key is not UNKNOWN:
+            continue  # JDK 컬렉션의 상수 키 조회는 저장한 값을 바꾸지 않는다
         else:
             return False
     return key in entries and _literal(src, entries[key]) is not UNKNOWN
@@ -259,8 +261,9 @@ def list_get_is_literal(src: SourceFile, call: Node) -> bool:
         return False
     value = declaration.child_by_field_name("value")
     constructor = re.sub(r"\s+", " ", src.text_of(value)).strip() if value is not None else ""
+    standard = constructor.startswith("new java.util.")
     if _MAP_CTOR.match(constructor):
-        return _map_get_is_literal(src, call, declaration, operations, block, const_value(src, args.named_children[0]))
+        return _map_get_is_literal(src, call, declaration, operations, block, index, standard=standard)
     if not _LIST_CTOR.match(constructor):
         return False
     elements: list[Node] = []
@@ -283,6 +286,8 @@ def list_get_is_literal(src: SourceFile, call: Node) -> bool:
             elements.pop(position)
         elif method == "clear" and not op_args:
             elements = []
+        elif standard and method == "get" and len(op_args) == 1 and type(const_value(src, op_args[0])) is int:
+            continue
         else:
             return False
     return isinstance(index, int) and 0 <= index < len(elements) and _literal(src, elements[index]) is not UNKNOWN

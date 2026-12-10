@@ -74,24 +74,32 @@ def external_candidates(sources: list[SourceFile], rules: list | None = None) ->
     from iron_laws.engine.taint import WEB_SOURCE_RE, is_tainted, resolve_any
 
     rules = rules if rules is not None else [(family, cls()) for family, cls in _rules()]
+    sink_patterns = {
+        language: [(family, sink.callee) for family, rule in reversed(rules) for sink in rule.sinks if language in sink.langs]
+        for language in LANG_NAME
+    }
     found: dict[str, list[dict]] = {}
     seen: set[tuple[str, str]] = set()
     for src in sources:
-        lang = LANG_NAME.get(src.lang) if src.lang else None
-        if lang is None or src.is_test:
+        if src.lang is None or src.is_test or src.lang not in LANG_NAME:
             continue
+        lang = LANG_NAME[src.lang]
         calls = list(iter_calls(src))
+        patterns = sink_patterns[src.lang]
+        sink_families: dict[str, str | None] = {}
         sink_args: dict[int, str] = {}
         for call in calls:
-            for family, rule in rules:
-                if any(src.lang in s.langs and s.callee.search(call.callee) for s in rule.sinks):
-                    for arg in call.args:
-                        sink_args[arg.id] = family
+            if call.callee not in sink_families:
+                sink_families[call.callee] = next((family for family, pattern in patterns if pattern.search(call.callee)), None)
+            family = sink_families[call.callee]
+            if family is not None:
+                for arg in call.args:
+                    sink_args[arg.id] = family
         has_input = WEB_SOURCE_RE.search(src.code_text) is not None
         for call in calls:
             if not call.args or not _imported_head(src, call.callee) or resolve_any(src, call.callee, len(call.args), at=call.node):
                 continue
-            if any(src.lang in s.langs and s.callee.search(call.callee) for _f, r in rules for s in r.sinks):
+            if sink_families[call.callee] is not None:
                 continue  # 이미 아는 싱크다
             reason, family = None, None
             parent = call.node

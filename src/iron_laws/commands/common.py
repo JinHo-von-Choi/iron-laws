@@ -122,6 +122,8 @@ TrustedRefOpt = typer.Option(
 ChangedSinceOpt = typer.Option(
     None, "--changed-since", help="이 git 기준(브랜치·커밋)보다 바뀐 파일의 지적만 표시합니다. 전체 점검과 정기적으로 대조하십시오"
 )
+CacheDirOpt = typer.Option(None, "--cache-dir", help="저장소 밖의 개인 디렉터리에 파일 단위 구조 규칙의 결과를 재사용합니다")
+ImpactSinceOpt = typer.Option(None, "--impact-since", help="기준 커밋 이후 변경과 Java 역참조 범위를 보여 줍니다. 통과 여부는 전체 지적으로 판정합니다")
 
 
 MaxUnknownOpt = typer.Option(
@@ -213,13 +215,14 @@ def _nul_paths(raw: bytes) -> list[str]:
     return [chunk.decode("utf-8", errors="surrogateescape") for chunk in raw.split(b"\0") if chunk]
 
 
-def _changed_files(root: Path, ref: str) -> set[str]:
+def _changed_files(root: Path, ref: str, *, include_removed: bool = False) -> set[str]:
     """ref 이후 바뀐 파일(추적 중인 변경, 스테이징된 파일, 새 파일)을 점검 루트 기준 상대 경로로 돌려준다."""
     if ref.startswith("-"):
         raise ConfigError(f"--changed-since 값이 옵션처럼 보입니다: {ref!r} (브랜치·커밋 이름을 지정하십시오)")
     folder = root if root.is_dir() else root.parent
     top = Path(_git(["rev-parse", "--show-toplevel"], folder).decode("utf-8", errors="surrogateescape").strip())
-    names = _nul_paths(_git(["diff", "--name-only", "-z", "--diff-filter=ACMRT", ref, "--"], folder))
+    filters = ["--no-renames", "--diff-filter=ACDMRT"] if include_removed else ["--diff-filter=ACMRT"]
+    names = _nul_paths(_git(["diff", "--name-only", "-z", *filters, ref, "--"], folder))
     names += _nul_paths(_git(["ls-files", "-z", "--full-name", "--others", "--exclude-standard"], folder))
     base = root.resolve() if root.is_dir() else root.resolve().parent
     changed: set[str] = set()
@@ -271,6 +274,8 @@ class ScanRequest:
     build_manifest: str | None = None
     require_full_coverage: bool = False
     trusted_ref: str | None = None
+    cache_dir: Path | None = None
+    impact_since: str | None = None
 
 
 def _trusted_inputs(inputs: ScanRequest) -> TrustedRef:
@@ -293,6 +298,8 @@ def _trusted_inputs(inputs: ScanRequest) -> TrustedRef:
 def _build_scanner(inputs: ScanRequest) -> AuditScanner:
     """명령행 입력으로 점검기를 만든다. 설정·입력 오류는 종료코드 2로 끝낸다."""
     try:
+        if inputs.impact_since and inputs.changed_since:
+            raise ConfigError("--impact-since와 --changed-since를 함께 지정할 수 없습니다")
         trusted = _trusted_inputs(inputs) if inputs.trusted_ref else None
         loaded_contract = None
         if inputs.contract is not None:
@@ -333,6 +340,17 @@ def _build_scanner(inputs: ScanRequest) -> AuditScanner:
             if not (inputs.package_index / "manifest.json").is_file():
                 raise ConfigError(f"패키지 색인 폴더에 manifest.json이 없습니다: {inputs.package_index}")
             scanner.config.policies.package_index = str(inputs.package_index)  # 명령행 옵션이 설정 파일보다 우선한다
+        if inputs.cache_dir is not None:
+            from iron_laws.core.rule_cache import CacheConfig
+
+            scanner.file_cache = CacheConfig.prepare(inputs.cache_dir, inputs.path, scanner.config)
+        if inputs.impact_since:
+            from iron_laws.core.impact import read_impact
+
+            folder = inputs.path if inputs.path.is_dir() else inputs.path.parent
+            base = _git(["rev-parse", "--verify", "--end-of-options", f"{inputs.impact_since}^{{commit}}"], folder).decode("ascii").strip()
+            impact_paths = _changed_files(inputs.path, base, include_removed=True)
+            scanner.impact_input = read_impact(inputs.path, base, impact_paths)
         _warn_stale_index(scanner)
         return scanner
     except ConfigError as e:

@@ -9,8 +9,171 @@ from pathlib import Path
 import pytest
 
 from iron_laws.core.scanner import AuditScanner
+from iron_laws.engine.ast_tools import calls_within, iter_calls, iter_functions
+from iron_laws.engine.c_buffers import capacity, literal_only_buffer
+from iron_laws.engine.c_syntax import base_variable
+from iron_laws.engine.source import SourceFile
+from iron_laws.engine.taint.c_inputs import input_targets
+from iron_laws.engine.taint.paths import reads_tainted
 
 FLASK = "from flask import Flask, request\n\napp = Flask(__name__)\n\n\n"
+
+
+def test_calls_within_keeps_nested_and_same_line_calls_in_source_order():
+    source = SourceFile(Path("example.py"), """before()
+
+def outer():
+    first(second()); third()
+    def nested():
+        fourth()
+    fifth()
+
+after()
+""")
+    outer, nested = iter_functions(source)
+    assert [call.callee for call in calls_within(source, outer.node)] == ["first", "second", "third", "fourth", "fifth"]
+    assert [call.callee for call in calls_within(source, nested.node)] == ["fourth"]
+
+
+@pytest.mark.parametrize(
+    ("expression", "direct", "indirect"),
+    [
+        ("(char *)(ALIAS + i)", "buf", "buf"),
+        ("(char *)(i + ALIAS)", "buf", "buf"),
+        ("i + (ALIAS + j)", "buf", "buf"),
+        ("i + j", None, None),
+        ("&ALIAS[i]", "buf", "buf"),
+        ("ALIAS[i]", None, "buf"),
+        ("CHAIN", "buf", "buf"),
+        ("SAME_TARGET", "buf", "buf"),
+        ("PAREN_TARGET", "buf", "buf"),
+        ("CHOICE", "CHOICE", "CHOICE"),
+    ],
+)
+def test_c_buffer_base_variable(expression, direct, indirect):
+    source = SourceFile(
+        Path("buffer.c"),
+        "#define ALIAS buf\n#define CHAIN ALIAS\n"
+        "#ifdef FIRST\n#define CHOICE buf\n#define SAME_TARGET CHAIN\n#define PAREN_TARGET buf\n"
+        "#else\n#define CHOICE other\n#define SAME_TARGET ALIAS\n#define PAREN_TARGET (( buf ))\n#endif\n"
+        f"void example(int i, int j) {{ char buf[32]; inspect({expression}); }}\n",
+    )
+    call = next(iter_calls(source))
+    assert base_variable(source, call.args[0], include_indirect=False) == direct
+    assert base_variable(source, call.args[0]) == indirect
+
+
+@pytest.mark.parametrize(
+    ("filename", "alias"),
+    [("buffer.c", "typedef char *Buffer; typedef Buffer Alias;"), ("buffer.cpp", "using Buffer = char *; using Alias = Buffer;")],
+)
+def test_c_buffer_pointer_alias_respects_block_scope(filename, alias):
+    source = SourceFile(Path(filename), f"""
+{alias}
+void example(Alias dst, int i) {{
+    inspect(dst + i);
+    {{ int dst; inspect(dst + i); }}
+    inspect(i + dst);
+}}
+""")
+    assert [base_variable(source, call.args[0]) for call in iter_calls(source)] == ["dst", None, "dst"]
+
+
+def test_c_parenthesized_macro_resolves_to_the_same_buffer_for_input_and_read():
+    source = SourceFile(Path("buffer.c"), """
+#define OUT ((buf))
+void example(void) { char buf[32]; read(0, OUT, 1); inspect(OUT); }
+""")
+    read, use = iter_calls(source)
+    targets = input_targets(source, read.callee, read.args, None)
+    assert targets == ["buf"]
+    assert reads_tainted(source, use.args[0], set(targets))
+
+
+def test_c_preprocessor_declarations_follow_the_active_branch():
+    source = SourceFile(Path("buffer.c"), """
+void example(int i) {
+#if 0
+    int buf;
+#elif 1
+    char buf[32];
+#else
+    int buf;
+#endif
+    inspect(buf + i);
+#ifdef FEATURE
+    char dst[32];
+    inspect(dst + i);
+#else
+    int dst;
+    inspect(dst + i);
+#endif
+}
+""")
+    assert [base_variable(source, call.args[0]) for call in iter_calls(source)] == ["buf", "dst", None]
+
+
+@pytest.mark.parametrize(
+    ("write", "literal_only"),
+    [
+        ("", True),
+        ("read(fd, &buf[i], 1);", False),
+        ("read(fd, i + buf, 1);", False),
+        ("read(fd, CHAIN, 1);", False),
+        ("strcpy(&buf[0], input);", False),
+        ("mutate(buf);", False),
+        ("char *alias = buf; char *second = alias; mutate(second);", False),
+        ("consume(buf[i]);", True),
+        ('strcpy(&buf[0], "fixed");', True),
+    ],
+)
+def test_c_buffer_literal_proof_drops_after_write(write, literal_only):
+    source = SourceFile(
+        Path("buffer.c"),
+        "#define CHAIN ALIAS\n#define ALIAS buf\n"
+        f'void example(int fd, int i, char *input) {{ char buf[32]; strcpy(buf, "fixed"); {write} inspect(buf); }}',
+    )
+    call = list(iter_calls(source))[-1]
+    assert literal_only_buffer(source, call.args[0], call.node) is literal_only
+
+
+def test_cpp_buffer_literal_proof_tracks_reference_alias_writes():
+    source = SourceFile(
+        Path("buffer.cpp"),
+        'void sample() { char buf[32]; strcpy(buf, "fixed"); auto &alias = buf; alias[0] = 0; inspect(buf); }',
+    )
+    call = list(iter_calls(source))[-1]
+    assert not literal_only_buffer(source, call.args[0], call.node)
+
+
+@pytest.mark.parametrize(("body", "proven"), [
+    ('strcpy(&buf[0], "fixed"); inspect(buf);', True),
+    ('if (i) { strcpy(&buf[0], "fixed"); inspect(buf); }', True),
+    ('if (i) strcpy(&buf[0], "fixed"); inspect(buf);', False),
+    ('if (i) { strcpy(&buf[0], "fixed"); } inspect(buf);', False),
+    ('if (i) goto done; strcpy(&buf[0], "fixed"); done: inspect(buf);', False),
+    ('switch (i) { { strcpy(&buf[0], "fixed"); case 0: inspect(buf); } }', False),
+    ('strcpy(&buf[0], "fixed"); while (i) { inspect(buf); }', False),
+])
+def test_c_literal_copy_must_run_before_the_use(body, proven):
+    source = SourceFile(Path("buffer.c"), f"void example(int i) {{ char buf[32]; {body} }}")
+    call = list(iter_calls(source))[-1]
+    assert literal_only_buffer(source, call.args[0], call.node) is proven
+
+
+@pytest.mark.parametrize(("expression", "expected"), [
+    ("3 + buf", (32, 3)),
+    ("(char *)(buf + 3)", (32, 3)),
+    ("(char *)buf + 3", (32, 3)),
+    ("(void *)(buf + 3)", (32, 3)),
+    ("(int)(buf + 3)", None),
+    ("(char *)(1 + (int *)buf)", None),
+])
+def test_c_buffer_capacity_with_pointer_on_right(expression, expected):
+    source = SourceFile(Path("buffer.c"), f"void example(void) {{ char buf[32]; inspect({expression}); }}")
+    call = next(iter_calls(source))
+    assert capacity(source, call.args[0], call.node) == expected
+
 
 # (사례 ID, 규칙, 파일, 기대: 파일 → [(줄, 확정 여부)])
 CASES = [

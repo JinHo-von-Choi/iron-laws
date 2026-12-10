@@ -7,6 +7,7 @@ from tree_sitter import Node
 from iron_laws.core.models import Confidence, IronLaw, Severity, Violation
 from iron_laws.engine.ast_tools import (
     Call,
+    calls_within,
     enclosing_function,
     is_literal,
     iter_calls,
@@ -369,9 +370,8 @@ class XPathInjectionRule(SinkRule):
             m = re.fullmatch(r"(\w+)\.getvalue\(\s*\)", src.text_of(d).strip())
             if m is None:
                 continue
-            for c in iter_calls(src):
-                if c.callee == f"{m.group(1)}.write" and scope.start_byte <= c.node.start_byte < scope.end_byte:
-                    parts.append(src.text_of(c.node))
+            writer = f"{m.group(1)}.write"
+            parts.extend(src.text_of(call.node) for call in calls_within(src, scope) if call.callee == writer)
         return "\n".join(parts)
 
     def _query_text(self, src: SourceFile, arg: Node) -> str:

@@ -73,7 +73,7 @@ def repo_filter_overrides(cwd: Path, env: dict[str, str] | None = None) -> tuple
 def git_command(args: list[str], cwd: Path, env: dict[str, str] | None = None) -> list[str]:
     """안전 설정을 붙인 git 명령 목록. diff 계열이면 외부 프로그램을 끄는 옵션과 저장소 filter를 끄는 설정을 더한다."""
     sub = args[0] if args else ""
-    extra = repo_filter_overrides(cwd, env) if sub == "diff" else ()
+    extra = repo_filter_overrides(cwd, env) if sub in ("diff", "status") else ()
     tail = list(args)
     if sub in ("diff", "log", "show"):
         tail = [sub, *DIFF_SAFE_FLAGS, *args[1:]]

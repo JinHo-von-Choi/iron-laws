@@ -30,7 +30,7 @@ INSTRUCTIONS = (
 )
 
 TOOL_DESCRIPTIONS = {
-    "check": "폴더나 파일을 점검해 요약과 지적 목록(규칙, 위치, 심각도, 확정 여부, 메시지)을 돌려줍니다. changed_since를 주면 그 git 기준 이후 바뀐 파일의 지적만 판정에 씁니다.",
+    "check": "폴더나 파일을 점검해 요약과 지적 근거를 돌려줍니다. changed_since는 변경 파일로 범위를 좁힙니다. impact_since는 영향을 받는 Java 파일을 함께 보여 주며 전체 점검으로 판정합니다.",
     "explain": "규칙 하나의 이름, 심각도, 근거 기준, 왜 문제인지, 고치는 방법을 돌려줍니다.",
     "fix_prompt": "점검 결과를 코딩 에이전트가 따라 고칠 수 있는 지시문으로 돌려줍니다. limit은 담을 최대 지적 수입니다.",
     "verify_patch": "unified diff 패치를 원본과 같은 정책·조건으로 검증하고 판정(verified, failed, undeterminable)과 항목별 근거를 돌려줍니다. 시험은 서버 운영자가 정한 test_preset 이름으로만 실행합니다. regression_spec을 주면 결함 행동 제거 여부를 정적 지적 소멸과 따로 돌려줍니다.",
@@ -115,13 +115,16 @@ class IronLawsTools:
                 if entry.is_symlink() and not entry.resolve().is_relative_to(self.settings.root.resolve()):
                     raise ToolInputError(f"기준 폴더 밖을 가리키는 심볼릭 링크가 있습니다: {entry.relative_to(target).as_posix()}")
 
-    def _scan(self, path: str, changed_since: str | None = None, fail_on: str | None = None, gates: dict[str, float] | None = None):
+    def _scan(self, path: str, changed_since: str | None = None, fail_on: str | None = None, gates: dict[str, float] | None = None, impact_since: str | None = None):
         from iron_laws.commands.common import _changed_files, _renamed_paths
         from iron_laws.core.config import find_config_file
+        from iron_laws.core.impact import read_impact
         from iron_laws.core.models import Severity
         from iron_laws.core.scan_options import ScanOptions
         from iron_laws.core.scanner import AuditScanner
 
+        if impact_since and changed_since:
+            raise ToolInputError("impact_since와 changed_since를 함께 지정할 수 없습니다")
         target = self._path(path)
         config_file = find_config_file(target)
         if config_file is not None:
@@ -135,6 +138,9 @@ class IronLawsTools:
             gates=gates,
         )
         scanner = AuditScanner.from_options(options)
+        if impact_since:
+            paths = _changed_files(target, impact_since, include_removed=True)
+            scanner.impact_input = read_impact(target, impact_since, paths)
         if fail_on:
             try:
                 requested = Severity(fail_on.upper())
@@ -149,12 +155,13 @@ class IronLawsTools:
         return scanner.scan(), target
 
     def check(self, path: str = ".", changed_since: str | None = None, fail_on: str | None = None,  # iron-laws: ignore[ARC-208] 외부 JSON(보고서·기록 파일·프로토콜 메시지)을 읽고 쓰는 경계라 dict를 그대로 다룬다
-              max_analysis_unknown_rate: float | None = None, max_unverified_rule_language_rate: float | None = None) -> dict[str, Any]:
+              max_analysis_unknown_rate: float | None = None, max_unverified_rule_language_rate: float | None = None,
+              impact_since: str | None = None) -> dict[str, Any]:
         gates = {k: v for k, v in (("max_analysis_unknown_rate", max_analysis_unknown_rate), ("max_unverified_rule_language_rate", max_unverified_rule_language_rate)) if v is not None}
         for value in gates.values():
             if not 0.0 <= value <= 1.0:
                 raise ToolInputError("비율 상한은 0과 1 사이여야 합니다")
-        report, _ = self._scan(path, changed_since, fail_on, gates or None)
+        report, _ = self._scan(path, changed_since, fail_on, gates or None, impact_since)
         summary = report.summary
         findings = [
             {
@@ -165,18 +172,24 @@ class IronLawsTools:
                 "confidence": v.confidence.value,
                 "message": v.message,
                 "finding_id": v.finding_id,
+                "fingerprint": v.fingerprint,
+                "evidence": [item.model_dump(mode="json") for item in v.evidence],
             }
             for v in report.violations[:MAX_FINDINGS]
         ]
-        return {
+        response = {
             "passed": summary.is_passed,
             "scan_status": summary.scan_status,
             "files_scanned": summary.total_files_scanned,
             "findings_total": len(report.violations),
             "findings": findings,
             "truncated": len(report.violations) > MAX_FINDINGS,
-            "diagnostics": [{"kind": d.kind, "severity": d.severity, "path": d.file_path, "message": d.message} for d in report.diagnostics[:50]],
+            "diagnostics": [{"kind": d.kind, "severity": d.severity, "path": d.file_path, "line": d.line, "message": d.message} for d in report.diagnostics[:50]],
         }
+        for key in ("impact", "access_trace"):
+            if key in report.metadata:
+                response[key] = report.metadata[key]
+        return response
 
     def explain(self, rule_id: str) -> dict[str, Any]:
         from iron_laws.core.scanner import get_active_rules
@@ -240,10 +253,12 @@ class IronLawsTools:
             "receipt_digest": receipt.receipt_digest,
         }
 
-    def deps(self, path: str, advisory_db: str) -> dict[str, Any]:
+    def deps(self, path: str, advisory_db: str, maven_sbom: str | None = None, reachability: bool = False) -> dict[str, Any]:
+        from iron_laws.core.scanner import AuditScanner
         from iron_laws.deps import report as dep_report
         from iron_laws.deps.advise import analyze
         from iron_laws.deps.lockfiles import find_lock_files, parse_lock
+        from iron_laws.deps.maven_sbom import read_maven_sbom
         from iron_laws.deps.osv import load_db
 
         target = self._path(path)
@@ -251,12 +266,23 @@ class IronLawsTools:
         if db.count == 0:
             raise ToolInputError("권고 목록이 비어 있습니다(비어 있는 목록을 '취약점 없음'으로 보지 않습니다)")
         locks, results = [], []
-        for file in find_lock_files(target):
+        inventory_path = self._path(maven_sbom) if maven_sbom is not None else None
+        if inventory_path is not None:
+            try:
+                lock = read_maven_sbom(inventory_path)
+            except (OSError, ValueError, RecursionError) as error:
+                raise ToolInputError("Maven 빌드 SBOM을 읽지 못했습니다") from error
+            locks.append(lock)
+            results.append(analyze(lock, db))
+        for file in ([] if target == inventory_path else find_lock_files(target)):
             self._path(str(file))  # 찾은 잠금 파일도 기준 폴더 안이어야 한다(심볼릭 링크로 밖을 가리키면 거부)
             lock = parse_lock(file)
             locks.append(lock)
             results.append(analyze(lock, db))
-        return dep_report.build(locks, results, db)
+        data = dep_report.build(locks, results, db)
+        if reachability:
+            dep_report.attach_reachability(data, AuditScanner(target, confine_root=self.settings.root)._read_sources(), locks)
+        return data
 
 
 def serve(settings: ServerSettings) -> None:

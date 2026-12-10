@@ -5,9 +5,11 @@ from tree_sitter import Node
 from iron_laws.engine.ast_tools import (
     STRING_TYPES,
     _is_property_position,
+    call_at,
     has_interpolation,
     identifiers_in,
 )
+from iron_laws.engine.c_syntax import expand_name
 from iron_laws.engine.languages import C_FAMILY, JS_FAMILY, Lang
 from iron_laws.engine.source import SourceFile
 from iron_laws.engine.taint.constants import (
@@ -17,7 +19,6 @@ from iron_laws.engine.taint.constants import (
     route_segment_is_literal,
 )
 from iron_laws.engine.taint.nodes import ternary_parts
-from iron_laws.engine.taint.resolve import _call_parts
 
 ASSIGN_TYPES = {
     "assignment",
@@ -216,24 +217,24 @@ def _reads(src: SourceFile, node: Node, skip=None) -> list[tuple[str, bool]]:
             continue  # 지역 dict·list·configparser에서 상수 키·위치로 꺼낸 값이 리터럴이다
         if src.lang is Lang.PYTHON and n.type == "subscript" and route_segment_is_literal(src, n):
             continue  # 핸들러를 등록한 모든 경로에서 같은 고정 조각이다
-        parts = _call_parts(src, n) if src.lang is not None else None
-        if parts is not None and "." in parts[0]:
-            method = parts[0].rsplit(".", 1)[-1]
+        call = call_at(src, n)
+        if call is not None and "." in call.callee:
+            method = call.callee.rsplit(".", 1)[-1]
             if n.type in ("method_invocation", "member_call_expression"):
                 receiver = n.child_by_field_name("object")  # Java·PHP: 수신 객체가 호출 노드의 object 필드에 있다
             else:
                 fn = n.child_by_field_name("function")
                 receiver = fn.child_by_field_name(_FIELD_ACCESS[fn.type][0]) if fn is not None and fn.type in _FIELD_ACCESS else None
             receiver_path = access_path(src, receiver) if receiver is not None else None
-            if receiver_path is not None and receiver_path[1] and method in COLLECTION_GET and parts[1]:
-                key = _constant_key(src, parts[1][0])
+            if receiver_path is not None and receiver_path[1] and method in COLLECTION_GET and call.args:
+                key = _constant_key(src, call.args[0])
                 if key is not None and "." not in receiver_path[0] and "[" not in receiver_path[0]:
                     found.append((f"{receiver_path[0]}[{key}]", False))
-                    stack.extend(parts[1][1:])
+                    stack.extend(call.args[1:])
                     continue
             if receiver_path is not None:
                 found.append((receiver_path[0], True))
-                stack.extend(parts[1])
+                stack.extend(call.args)
                 continue
         path = access_path(src, n) if n.type in _FIELD_ACCESS or n.type in _INDEX_ACCESS else None
         if path is not None:
@@ -249,8 +250,6 @@ def _reads(src: SourceFile, node: Node, skip=None) -> list[tuple[str, bool]]:
                 found.append((src.text_of(n).lstrip("$"), True))
                 if src.lang in C_FAMILY and n.type == "identifier":
                     # 객체형 매크로(`#define COMMAND_ARG3 data`)는 펼친 변수를 읽는다
-                    from iron_laws.engine.taint.c_inputs import expand_name
-
                     found += [(name, True) for name in expand_name(src, src.text_of(n))]
             continue
         if n.type == "string_literal" and src.lang is Lang.KOTLIN:  # "$name" 단순 템플릿

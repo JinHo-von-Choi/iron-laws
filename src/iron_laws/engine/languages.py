@@ -8,7 +8,7 @@ from enum import StrEnum
 from functools import cache
 from pathlib import Path
 
-from tree_sitter import Language, Parser
+from tree_sitter import Language, Node, Parser, Query, QueryCursor
 
 
 class Lang(StrEnum):
@@ -60,6 +60,23 @@ EXTENSION_TO_LANG: dict[str, Lang] = {
 
 def detect_language(path: Path) -> Lang | None:
     return EXTENSION_TO_LANG.get(path.suffix.lower())
+
+
+@cache
+def _node_query(lang: Lang, types: tuple[str, ...]) -> Query:
+    language = get_parser(lang).language
+    return Query(language, f"[{' '.join(f'({kind})' for kind in types)}] @node")
+
+
+def query_nodes(root: Node, lang: Lang, types: tuple[str, ...]) -> list[Node] | None:
+    """지정 형식의 노드를 소스 순서로 반환한다. 구문 또는 질의 한도에 문제가 있으면 호출자가 순회한다."""
+    if root.has_error:
+        return None
+    cursor = QueryCursor(_node_query(lang, types))
+    captured = cursor.captures(root).get("node", [])
+    if cursor.did_exceed_match_limit:
+        return None
+    return sorted(captured, key=lambda node: (node.start_byte, -node.end_byte))
 
 
 @cache

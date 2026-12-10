@@ -32,10 +32,20 @@ iron-laws deps . --advisory-db osv --fail-on high  # HIGH 이상 권고가 있�
   |---|---|
   | `reachable` | 부르는 곳을 찾았습니다 |
   | `no_evidence` | 부르는 곳을 못 찾았습니다. 영향이 없다는 뜻은 아닙니다 |
-  | `undetermined` | 판단할 수 없습니다. Maven 패키지는 도달성 판정을 지원하지 않아 언제나 이 값입니다 |
+  | `undetermined` | 권고에 지원하는 영향 함수 정보가 없어 호출을 판단할 수 없습니다 |
 
 - `--format openvex`는 OpenVEX 0.2.0 문서를 씁니다. 자동으로는 `affected`(영향 함수 호출 확인)와 `under_investigation`만 쓰고, `not_affected`는 `--vex-decisions`로 준 사람의 판정 기록에 근거(justification)가 있을 때만 씁니다.
 - 권고가 Git 커밋 범위만 주거나 해석할 수 없으면 "영향 여부 판정 불가"로 따로 표시합니다. 영향이 없다는 뜻은 아닙니다.
+
+Maven 분석에 신뢰된 빌드가 생성한 CycloneDX JSON을 `--maven-sbom`으로 지정할 수 있습니다. Maven·Gradle 매니페스트와 함께 SBOM의 고정 버전과 의존 관계를 검사합니다. 결과는 자료별로 표시하므로 일부 모듈의 SBOM만 주어도 다른 모듈의 권고를 확인할 수 있습니다. 연결을 확인하지 못한 구성요소의 직접·전이 구분은 불명으로 표시합니다.
+
+Java 직접 호출 증거는 SBOM의 프로젝트 PURL과 같은 그룹·아티팩트·버전을 가진 단일 Maven 모듈에서 찾습니다. 모듈과 의존성의 고정 버전을 연결할 수 없거나 정적 가져오기의 호출 대상이 모호하면 `undetermined`로 표시합니다.
+
+```bash
+iron-laws deps . --advisory-db ./osv --maven-sbom ./build/bom.json --reachability --format json
+```
+
+Java에서는 권고에 클래스와 메서드의 정규 이름이 있을 때 정규 수신자, 명시적 클래스 import, 명시적 static import의 직접 호출을 확인합니다. 오버로드 서명의 일치, 간접 호출과 동적 로딩은 별도 검토가 필요합니다.
 
 ## SBOM: `iron-laws sbom`
 

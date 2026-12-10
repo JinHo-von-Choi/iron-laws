@@ -20,10 +20,10 @@ from iron_laws.engine.ast_tools import (
     is_literal,
     iter_calls,
 )
+from iron_laws.engine.c_syntax import callee_names
 from iron_laws.engine.languages import ALL_LANGS, C_FAMILY, JS_FAMILY, Lang
 from iron_laws.engine.source import SourceFile
 from iron_laws.engine.taint import Ctx, is_tainted, param_name, reaching_definitions, resolve_any
-from iron_laws.engine.taint.c_inputs import callee_names
 from iron_laws.engine.taint.closed import is_closed_value
 from iron_laws.engine.taint.constants import in_dead_branch
 from iron_laws.engine.xfile import note_limit
@@ -51,10 +51,16 @@ class Sink:
     callee: re.Pattern[str]
     arg: int | None = 0  # None이면 모든 인자를 검사
     prop: bool = False  # 참이면 호출이 아니라 속성 대입(`cmd.CommandText = 값`, `+=`)의 대상 이름과 맞춘다
+    receiver: Callable[[SourceFile, Call], bool] | None = None
 
     @staticmethod
-    def of(langs: frozenset[Lang], pattern: str, arg: int | None = 0) -> "Sink":
-        return Sink(langs, re.compile(pattern), arg)
+    def of(langs: frozenset[Lang], pattern: str, arg: int | None = 0, *, receiver: Callable[[SourceFile, Call], bool] | None = None) -> "Sink":
+        return Sink(langs, re.compile(pattern), arg, receiver=receiver)
+
+    def matches(self, src: SourceFile, call: Call, names: Iterable[str] | None = None) -> bool:
+        return src.lang in self.langs and any(self.callee.search(name) for name in (names if names is not None else (call.callee,))) and (
+            self.receiver is None or self.receiver(src, call)
+        )
 
     @staticmethod
     def assigned(langs: frozenset[Lang], pattern: str) -> "Sink":
@@ -163,7 +169,7 @@ def _hits_in(
     for call in calls:
         names = callee_names(src, call.callee) if src.lang in C_FAMILY else (call.callee,)
         for sink in applicable:  # iron-laws: ignore[PERF-102] applicable은 규칙에 고정된 싱크 표다
-            if not any(sink.callee.search(name) for name in names):
+            if not sink.matches(src, call, names):
                 continue
             for arg in select(src, call, sink):
                 flow = assess(src, arg, cli, seeds, ctx)

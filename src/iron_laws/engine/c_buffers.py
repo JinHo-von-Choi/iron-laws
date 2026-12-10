@@ -14,8 +14,14 @@ import re
 from tree_sitter import Node
 
 from iron_laws.engine.ast_tools import enclosing_function, iter_calls, walk
+from iron_laws.engine.c_syntax import (
+    base_variable,
+    buffer_name,
+    callee_names,
+    macro_table,
+    pointer_arithmetic,
+)
 from iron_laws.engine.source import SourceFile
-from iron_laws.engine.taint.c_inputs import callee_names, expand_name
 
 ARRAY_DECL_TYPES = ("declaration",)
 _ALLOC_RE = re.compile(r"^\(?\s*+(?:\(\s*+[\w\s\*]+\)\s*+)?(?:ALLOCA|alloca|_alloca|malloc|MALLOC|calloc)\s*+\((.*)\)\s*+\)?$", re.S)
@@ -61,8 +67,6 @@ def _arith(node: ast.AST) -> int | None:
 
 
 def _macro_int(src: SourceFile, name: str) -> int | None:
-    from iron_laws.engine.taint.c_inputs import macro_table
-
     values = macro_table(src).get(name, set())
     if len(values) != 1:
         return None
@@ -104,42 +108,66 @@ def _array_size(src: SourceFile, decl: Node) -> int | None:
 def _pointer_parts(src: SourceFile, node: Node) -> tuple[str, int] | None:
     """`buf`, `buf + 2`, `buf - 8`, `(char *)buf` → (바탕 이름, 오프셋)"""
     offset = 0
+    casts: list[Node] = []
+    shifted = False
     while node is not None:
         if node.type == "identifier":
-            names = expand_name(src, src.text_of(node))
-            return (next(iter(names)) if len(names) == 1 else src.text_of(node)), offset
+            name = buffer_name(src, src.text_of(node))
+            if casts and shifted and not _same_array_element(src, node, name, casts):
+                return None
+            return name, offset
         if node.type in ("parenthesized_expression",):
             node = node.named_children[0] if node.named_children else None
         elif node.type == "cast_expression":
+            cast = node.child_by_field_name("type")
+            pointer = cast.child_by_field_name("declarator") if cast is not None else None
+            if cast is None or pointer is None or pointer.type != "abstract_pointer_declarator":
+                return None
+            if shifted:
+                casts.append(cast)
             node = node.child_by_field_name("value")
         elif node.type == "binary_expression":
-            op = src.text_of(node.child_by_field_name("operator") or node)
-            right = node.child_by_field_name("right")
-            k = c_int(src, src.text_of(right)) if right is not None else None
-            if op not in ("+", "-") or k is None:
+            arithmetic = pointer_arithmetic(src, node)
+            if arithmetic is None:
                 return None
+            node, shift, op = arithmetic
+            k = c_int(src, src.text_of(shift))
+            if k is None:
+                return None
+            shifted |= k != 0
             offset += k if op == "+" else -k
-            node = node.child_by_field_name("left")
+        elif node.type == "pointer_expression" and src.text_of(node.child_by_field_name("operator") or node) == "&":
+            subscript = node.child_by_field_name("argument")
+            if subscript is None or subscript.type != "subscript_expression":
+                return None
+            index = subscript.child_by_field_name("index")
+            k = c_int(src, src.text_of(index)) if index is not None else None
+            if k is None:
+                return None
+            shifted |= k != 0
+            offset += k
+            node = subscript.child_by_field_name("argument")
         else:
             return None
     return None
 
 
-def _base_name(src: SourceFile, node: Node | None) -> str | None:
-    """`buf`, `buf + n`, `(char *)(buf + len)` → 바탕 이름. 오프셋이 상수가 아니어도 이름은 찾는다"""
-    while node is not None:
-        if node.type == "identifier":
-            names = expand_name(src, src.text_of(node))
-            return next(iter(names)) if len(names) == 1 else src.text_of(node)
-        if node.type == "parenthesized_expression":
-            node = node.named_children[0] if node.named_children else None
-        elif node.type == "cast_expression":
-            node = node.child_by_field_name("value")
-        elif node.type == "binary_expression" and src.text_of(node.child_by_field_name("operator") or node) in ("+", "-"):
-            node = node.child_by_field_name("left")
-        else:
-            return None
-    return None
+def _same_array_element(src: SourceFile, node: Node, name: str, casts: list[Node]) -> bool:
+    scope = enclosing_function(node, src.lang)
+    decl = _decl_of(src, scope, name) if scope is not None else None
+    if decl is None or _array_size(src, decl) is None or decl.parent is None:
+        return False
+    base = decl.parent.child_by_field_name("type")
+    if base is None or base.type not in {"primitive_type", "sized_type_specifier"}:
+        return False
+    element = src.text_of(base).split()
+    for cast in casts:
+        pointer = cast.child_by_field_name("declarator")
+        kind = cast.child_by_field_name("type")
+        if (pointer is None or not re.fullmatch(r"\*\s*(?:(?:const|volatile|restrict)\s*)*", src.text_of(pointer))
+                or kind is None or src.text_of(kind).split() != element):
+            return False
+    return True
 
 
 def _written_args(callee: set[str], args: list[Node]) -> list[Node]:
@@ -153,6 +181,14 @@ def _written_args(callee: set[str], args: list[Node]) -> list[Node]:
     return args[:1]
 
 
+def _binding_identifier(target: Node | None) -> Node | None:
+    while target is not None and target.type in {"pointer_declarator", "reference_declarator"}:
+        target = target.child_by_field_name("declarator") or next(
+            (child for child in target.named_children if child.type in {"identifier", "pointer_declarator", "reference_declarator"}), None
+        )
+    return target if target is not None and target.type == "identifier" else None
+
+
 def _single_assignment(src: SourceFile, scope: Node, name: str, before: int) -> Node | None:
     """before 앞에서 name에 값을 넣는 곳이 하나뿐이면 그 값(선언 초기값 포함)"""
     values = []
@@ -164,10 +200,8 @@ def _single_assignment(src: SourceFile, scope: Node, name: str, before: int) -> 
             if left is not None and left.type == "identifier" and src.text_of(left) == name:
                 values.append(n.child_by_field_name("right"))
         elif n.type == "init_declarator":
-            target = n.child_by_field_name("declarator")
-            while target is not None and target.type == "pointer_declarator":
-                target = target.child_by_field_name("declarator")
-            if target is not None and target.type == "identifier" and src.text_of(target) == name:
+            target = _binding_identifier(n.child_by_field_name("declarator"))
+            if target is not None and src.text_of(target) == name:
                 values.append(n.child_by_field_name("value"))
     return values[0] if len(values) == 1 and values[0] is not None else None
 
@@ -211,8 +245,6 @@ def _literal_length(src: SourceFile, node: Node | None) -> int | None:
 
 
 def macro_values(src: SourceFile, name: str) -> set[str]:
-    from iron_laws.engine.taint.c_inputs import macro_table
-
     return macro_table(src).get(name, set())
 
 
@@ -305,35 +337,108 @@ def current_length(src: SourceFile, node: Node, at: Node) -> int | None:
     return None
 
 
+def _in_prior_statement(statement: Node | None, at: Node) -> bool:
+    if statement is None or statement.end_byte > at.start_byte:
+        return False
+    block = statement.parent
+    if block is None or block.type != "compound_statement":
+        return False
+    parent = at.parent
+    reaches_block = False
+    while parent is not None:
+        if parent.type == "switch_statement":
+            return False
+        if not reaches_block and parent.type in {"for_statement", "while_statement", "do_statement", "for_range_loop"}:
+            return False
+        reaches_block = reaches_block or parent == block
+        parent = parent.parent
+    return reaches_block
+
+
+def _buffer_references(src: SourceFile, expression: Node | None) -> set[str]:
+    if expression is None:
+        return set()
+    if expression.type == "parenthesized_expression" and expression.named_children:
+        return _buffer_references(src, expression.named_children[0])
+    if expression.type == "conditional_expression":
+        return _buffer_references(src, expression.child_by_field_name("consequence")) | _buffer_references(src, expression.child_by_field_name("alternative"))
+    base = base_variable(src, expression, include_indirect=False)
+    if expression.type == "pointer_expression" and src.text_of(expression.child_by_field_name("operator") or expression) == "&":
+        base = base_variable(src, expression)
+    return {base} if base else set()
+
+
+def _buffer_aliases(src: SourceFile, nodes: list[Node], names: set[str]) -> bool:
+    assignments: dict[str, set[str]] = {}
+    indirect: set[str] = set()
+    for node in nodes:
+        if node.type == "assignment_expression":
+            target, value = node.child_by_field_name("left"), node.child_by_field_name("right")
+        elif node.type == "init_declarator":
+            target = _binding_identifier(node.child_by_field_name("declarator"))
+            value = node.child_by_field_name("value")
+        else:
+            continue
+        refs = _buffer_references(src, value)
+        if target is not None and target.type == "identifier":
+            for ref in refs:
+                assignments.setdefault(ref, set()).add(src.text_of(target))
+        elif node.type == "assignment_expression":
+            indirect.update(refs)
+            if target is not None and target.type in {"pointer_expression", "subscript_expression"}:
+                target_name = base_variable(src, target)
+                if target_name is not None:
+                    indirect.add(target_name)
+    pending = list(names)
+    while pending:
+        for name in assignments.get(pending.pop(), set()) - names:
+            names.add(name)
+            pending.append(name)
+    return not bool(indirect & names)
+
+
 def literal_only_buffer(src: SourceFile, node: Node, at: Node) -> bool:
     """서식 인자로 쓰는 버퍼에 리터럴만 들어 있다: 리터럴 초기값이나 `strcpy(버퍼, "리터럴")`로 버퍼 전체를 덮은 것 말고는 쓰지 않는다"""
     scope = enclosing_function(at, src.lang)
     parts = _pointer_parts(src, node)
     if scope is None or parts is None or parts[1] != 0:
         return False
+    nodes = list(walk(scope))
+    if any(candidate.type == "goto_statement" for candidate in nodes):
+        return False
     names = {parts[0]}
     value = _single_assignment(src, scope, parts[0], at.start_byte)
+    if value is not None:
+        assignment = value.parent
+        statement = assignment.parent if assignment is not None else None
+        if statement is None or statement.type not in {"declaration", "expression_statement"} or not _in_prior_statement(statement, at):
+            return False
     alias = _pointer_parts(src, value) if value is not None else None
     if alias is not None and alias[1] == 0:
         names.add(alias[0])
     elif value is not None and value.type != "string_literal":
         return False
+    if not _buffer_aliases(src, [candidate for candidate in nodes if candidate.start_byte < at.start_byte], names):
+        return False
     written = False
     for call in iter_calls(src):
         if not (scope.start_byte <= call.node.start_byte < at.start_byte) or not call.args:
             continue
-        callee = callee_names(src, call.callee)
-        # 버퍼의 어느 위치든(`data + len`처럼 오프셋을 계산할 수 없어도) 채우는 호출이 있으면 리터럴만 든 버퍼가 아니다
-        if callee & WRITERS and not (callee & {"strcpy", "wcscpy"}) and any(_base_name(src, a) in names for a in _written_args(callee, call.args)):
+        writers = callee_names(src, call.callee) & WRITERS
+        if not writers and any(_buffer_references(src, arg) & names for arg in call.args):
             return False
-        target = _pointer_parts(src, call.args[0])
-        if target is None or target[0] not in names:
+        if not writers or not any(_buffer_references(src, arg) & names for arg in _written_args(writers, call.args)):
             continue
-        if callee & {"strcpy", "wcscpy"} and target[1] == 0 and len(call.args) == 2 and _literal_length(src, call.args[1]) is not None:
+        target = _pointer_parts(src, call.args[0])
+        if (
+            writers <= {"strcpy", "wcscpy"} and target is not None and target[0] in names and target[1] == 0
+            and len(call.args) == 2 and _literal_length(src, call.args[1]) is not None
+            and call.node.parent is not None and call.node.parent.type == "expression_statement"
+            and _in_prior_statement(call.node.parent, at)
+        ):
             written = True
             continue
-        if callee & WRITERS:
-            return False
+        return False
     if written:
         return True
     return value is not None and value.type == "string_literal"

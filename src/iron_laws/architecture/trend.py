@@ -42,8 +42,8 @@ def make_record(root: Path, data: dict, report) -> dict:
     }
 
 
-def previous(root: Path, branch: str) -> dict | None:
-    path = root / HEALTH_FILE
+def previous(root: Path, branch: str, *, history: Path | None = None, ruleset: str | None = None) -> dict | None:
+    path = history or root / HEALTH_FILE
     if not path.is_file():
         return None
     last = None
@@ -52,7 +52,7 @@ def previous(root: Path, branch: str) -> dict | None:
             row = json.loads(line)
         except ValueError:  # iron-laws: ignore[IL-301] 깨진 줄은 비교에 쓰지 않는다
             continue
-        if isinstance(row, dict) and row.get("branch") == branch:
+        if isinstance(row, dict) and row.get("branch") == branch and (ruleset is None or row.get("ruleset") == ruleset):
             last = row
     return last
 

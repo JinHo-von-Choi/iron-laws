@@ -8,6 +8,7 @@ import json
 import shutil
 from pathlib import Path
 
+import pytest
 from typer.testing import CliRunner
 
 from iron_laws.cli import app
@@ -123,6 +124,53 @@ def test_il526_alone_keeps_session_findings(tmp_path: Path):
 
 
 TENANCY = "tenancy:\n  keys: [mid]\n  principal: ['getLoginUser().getMid()']\n  tables: [payout]\n"
+
+
+@pytest.mark.parametrize(("final", "dispatch"), [(True, "observed"), (False, "candidate")])
+def test_review_bundle_links_spring_service_to_mapper_without_overstating_dispatch(tmp_path: Path, final: bool, dispatch: str):
+    root = _write(tmp_path, {
+        ".iron-laws.yml": TENANCY,
+        "C.java": """package demo;
+@RestController
+class C {
+  private PayoutService service;
+  @PreAuthorize("hasRole('OPERATOR')")
+  @GetMapping("/payout/{mid}")
+  public int payout(@PathVariable String mid) {
+    return service.list(getLoginUser().getMid()) + service.list(mid);
+  }
+  @GetMapping("/dynamic")
+  public int dynamic() { return lookup().list("fixed"); }
+}
+""",
+        "PayoutService.java": """package demo;
+class PayoutService {
+  private PayoutMapper mapper;
+  public int list(String tenant) { return mapper.fetch(tenant); }
+}
+""".replace("class PayoutService", "final class PayoutService" if final else "class PayoutService"),
+        "PayoutMapper.java": """package demo;
+interface PayoutMapper { int fetch(@Param("mid") String tenant); }
+""",
+        "PayoutMapper.xml": '<mapper namespace="demo.PayoutMapper"><select id="fetch">SELECT * FROM payout WHERE mid = #{mid}</select></mapper>',
+    })
+    result = runner.invoke(app, ["review-bundle", str(root), "--format", "json"])
+    assert result.exit_code in (0, 1), result.output
+    report = json.loads(result.stdout)["access_trace"]
+    observed = {entry["route"]["path"]: entry for entry in report["routes"]}
+    assert observed["/payout/{mid}"]["route"]["authz"] == "yes"
+    principal, link = observed["/payout/{mid}"]["mappers"]
+    assert principal["linked_source"] == "principal"
+    assert principal["dispatch"] == link["dispatch"] == dispatch
+    gaps = observed["/payout/{mid}"]["gaps"]
+    assert any(gap["reason"] == "unresolved_dispatch" for gap in gaps) is (not final)
+    assert principal["path"][0]["call"] != link["path"][0]["call"]
+    assert link["path"][0]["target"]["file"] == "PayoutService.java"
+    assert link["mapper"]["file"] == "PayoutMapper.xml" and link["mapper"]["statement"] == "fetch"
+    assert link["tenant_condition"] == "where" and link["linked_source"] == "request"
+    assert observed["/dynamic"]["status"] == "partial" and observed["/dynamic"]["mappers"] == []
+    markdown = runner.invoke(app, ["review-bundle", str(root)])
+    assert "PayoutMapper.xml" in markdown.stdout and "unresolved_call" in markdown.stdout
 
 
 def test_tenant_boundary_request_value(tmp_path: Path):

@@ -13,6 +13,7 @@ from dataclasses import dataclass
 
 from tree_sitter import Node
 
+import iron_laws.engine.taint.c_inputs as c_inputs
 import iron_laws.engine.taint.sanitizers as sanitizers
 import iron_laws.engine.taint.sources as sources
 import iron_laws.engine.taint.state as state
@@ -24,9 +25,9 @@ from iron_laws.engine.ast_tools import (
     function_parts,
     identifiers_in,
 )
+from iron_laws.engine.c_syntax import base_variable
 from iron_laws.engine.languages import C_FAMILY, Lang
 from iron_laws.engine.source import SourceFile
-from iron_laws.engine.taint import c_inputs
 from iron_laws.engine.taint.constants import condition_value, switch_case_index, switch_selector
 from iron_laws.engine.taint.nodes import (
     CASE_TYPES,
@@ -617,7 +618,7 @@ class _Flow:
         if flow is not None and len(args) > flow[0]:
             dest, sources = flow
             if any(i < len(args) and expr_tainted(self.src, args[i], set(state), self.cli, self.ctx) for i in sources):
-                base = c_inputs.base_variable(self.src, args[dest])
+                base = base_variable(self.src, args[dest])
                 if base:
                     state = state | {base}
         return state

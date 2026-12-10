@@ -257,6 +257,15 @@ class ScanResultBuilder:
         tenancy = getattr(self, "_tenancy", None)
         if tenancy is not None:
             metadata["tenancy"] = {"rows": tenancy[:MAX_ROUTE_ROWS], "truncated": len(tenancy) > MAX_ROUTE_ROWS}
+        if self._access_trace is not None:
+            metadata["access_trace"] = self._access_trace
+        if self.file_cache is not None:
+            from iron_laws.core.rule_cache import RULES
+
+            hits, misses = self._file_cache_stats
+            metadata["incremental"] = {"mode": "file_local_rules", "hits": hits, "misses": misses, "rules": sorted(RULES)}
+        if self._impact is not None:
+            metadata["impact"] = self._impact
         eol = getattr(self, "_eol", None)
         if eol is not None and (eol.data is not None or eol.error is not None):
             metadata["eol"] = {

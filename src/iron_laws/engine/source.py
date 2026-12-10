@@ -63,6 +63,15 @@ def detect_kind(rel_path: Path) -> str:
 MAX_REGEX_LINE = 2_000
 
 
+@dataclass(slots=True)
+class BatchSourceState:
+    root: Node | None = None
+    code_data: bytes | None = None
+    no_java_calls: bool = False
+    rule_namespace: str = ""
+    empty_rules: set[tuple[str, int]] = field(default_factory=set)
+
+
 @dataclass(eq=False)
 class SourceFile:
     path: Path
@@ -70,6 +79,7 @@ class SourceFile:
     is_test: bool = False
     lang: Lang | None = field(init=False)
     kind: str = field(init=False)
+    batch_state: BatchSourceState | None = field(init=False, default=None, repr=False)
 
     def __post_init__(self) -> None:
         self.lang = detect_language(self.path)
@@ -88,7 +98,12 @@ class SourceFile:
     def root(self) -> Node | None:
         if self.lang is None:
             return None
-        return get_parser(self.lang).parse(self.data).root_node
+        state = self.batch_state
+        if state is None:
+            return get_parser(self.lang).parse(self.data).root_node
+        if state.root is None:
+            state.root = get_parser(self.lang).parse(self.data).root_node
+        return state.root
 
     @cached_property
     def nodes(self) -> list[Node]:
@@ -146,6 +161,9 @@ class SourceFile:
     @cached_property
     def code_data(self) -> bytes | None:
         """구문 분석된 파일의 주석을 공백으로 지운 바이트열. 위치는 원본과 같다."""
+        state = self.batch_state
+        if state is not None and state.code_data is not None:
+            return state.code_data
         if self.root is None:
             return None
         data = bytearray(self.data)
@@ -153,7 +171,10 @@ class SourceFile:
             for i in range(node.start_byte, node.end_byte):
                 if data[i] not in (10, 13):
                     data[i] = 32
-        return bytes(data)
+        result = bytes(data)
+        if state is not None:
+            state.code_data = result
+        return result
 
     def code_of(self, node: Node) -> str:
         """node 범위의 원문에서 주석을 지운 텍스트. 주석에 적힌 낱말이 코드로 오인되지 않게 한다."""

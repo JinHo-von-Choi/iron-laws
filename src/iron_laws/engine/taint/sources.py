@@ -4,9 +4,18 @@ from contextlib import contextmanager
 from tree_sitter import Node
 
 import iron_laws.engine.taint.sanitizers as sanitizers
-from iron_laws.engine.ast_tools import STRING_TYPES, has_interpolation, walk
+from iron_laws.engine import xfile
+from iron_laws.engine.ast_tools import (
+    STRING_TYPES,
+    calls_within,
+    enclosing_function,
+    has_interpolation,
+    walk,
+)
 from iron_laws.engine.languages import Lang
 from iron_laws.engine.source import SourceFile
+from iron_laws.engine.xfile_java import imports as java_imports
+from iron_laws.engine.xfile_java import package_of, qualified_name_is_bound
 
 WEB_SOURCE_RE = re.compile(
     r"""(?x)
@@ -168,8 +177,6 @@ def _cs_request_source(src: SourceFile, at: Node | None) -> re.Pattern[str] | No
     변수 이름이 아니라 선언한 형식으로 요청 객체를 정한다. 형식은 at을 감싼 함수 안에서 찾는다"""
     if src.lang is not Lang.CSHARP:
         return None
-    from iron_laws.engine.ast_tools import enclosing_function
-
     scope = enclosing_function(at, src.lang) if at is not None else None
 
     def build() -> re.Pattern[str]:
@@ -184,10 +191,220 @@ def _cs_request_source(src: SourceFile, at: Node | None) -> re.Pattern[str] | No
     return src.memo(f"cs_request_source:{scope.id if scope is not None else -1}", build)
 
 
+_SERVLET_REQUEST_TYPES = frozenset({"javax.servlet.http.HttpServletRequest", "jakarta.servlet.http.HttpServletRequest"})
+_SERVLET_WRAPPERS = frozenset(kind + "Wrapper" for kind in _SERVLET_REQUEST_TYPES)
+_SERVLET_INPUT_METHODS = frozenset({
+    "getParameter", "getParameterMap", "getParameterNames", "getParameterValues", "getHeader", "getHeaders",
+    "getHeaderNames", "getIntHeader", "getDateHeader", "getQueryString", "getCookies", "getInputStream",
+    "getReader", "getPart", "getParts", "getPathInfo", "getPathTranslated", "getRequestURI", "getRequestURL",
+    "getContentType", "getRemoteHost",
+})
+
+
+def _java_servlet_type(src: SourceFile, kind: Node, expected: frozenset[str]) -> bool:
+    declared = re.sub(r"\s+", "", src.code_of(kind))
+    named, wildcard = java_imports(src)
+    index = xfile.get_index()
+    resolved = named.get(declared, declared)
+    if resolved == declared and "." not in declared and wildcard and index is not None:
+        package = package_of(src)
+        sibling = f"{package}.{declared}" if package else declared
+        if sibling in index.java_classes:
+            return False
+        known_servlet = {kind.rsplit(".", 1)[0] for kind in expected}
+        candidates = set()
+        for package in wildcard:
+            candidate = f"{package}.{declared}"
+            if candidate in expected or candidate in index.java_classes:
+                candidates.add(candidate)
+            elif package not in known_servlet and not package.startswith("java.") and not any(
+                item.rpartition(".")[0] == package for item in index.java_classes
+            ):
+                return False
+        if len(candidates) == 1:
+            resolved = candidates.pop()
+    return resolved in expected and not qualified_name_is_bound(index, src, kind, declared.split(".", 1)[0], type_only=True)
+
+
+def _java_request_names(src: SourceFile, scope: Node) -> frozenset[str]:
+    def parameter_names() -> frozenset[str]:
+        parameters = scope.child_by_field_name("parameters")
+        if parameters is None:
+            return frozenset()
+        names = set()
+        for param in parameters.named_children:
+            kind, name = param.child_by_field_name("type"), param.child_by_field_name("name")
+            if param.type != "formal_parameter" or kind is None or name is None or param.child_by_field_name("dimensions") is not None:
+                continue
+            if _java_servlet_type(src, kind, _SERVLET_REQUEST_TYPES):
+                names.add(src.text_of(name))
+        return frozenset(names)
+
+    return src.memo(f"java_request_names:{scope.id}", parameter_names)
+
+
+def _java_request_origin(src: SourceFile, scope: Node, receiver: Node, method: str, parameters: frozenset[str], depth: int = 0, *, read: Node | None = None) -> bool:
+    if depth > 8:
+        return False
+    receiver = _request_receiver(receiver)
+    read = receiver if read is None else read
+    key = f"java_request_origin:{scope.id}:{receiver.id}:{method}:{depth}:{read.id}"
+    return src.memo(key, lambda: _java_request_origin_at(src, scope, receiver, method, parameters, depth, read))
+
+
+def _request_receiver(node: Node) -> Node:
+    while node.type in ("parenthesized_expression", "cast_expression"):
+        if node.type == "cast_expression":
+            inner = node.child_by_field_name("value")
+        else:
+            inner = next((child for child in node.named_children if "comment" not in child.type), None)
+        if inner is None:
+            break
+        node = inner
+    return node
+
+
+def _in_java_node(parent: Node, child: Node) -> bool:
+    return parent.start_byte <= child.start_byte < parent.end_byte
+
+
+def _separate_java_branches(write: Node, read: Node, scope: Node) -> bool:
+    current = write.parent
+    while current is not None and current != scope:
+        if current.type in ("if_statement", "ternary_expression"):
+            first, second = current.child_by_field_name("consequence"), current.child_by_field_name("alternative")
+            if first is not None and second is not None and (
+                (_in_java_node(first, write) and _in_java_node(second, read))
+                or (_in_java_node(second, write) and _in_java_node(first, read))
+            ):
+                return True
+        current = current.parent
+    return False
+
+
+def _request_write_dominates(write: Node, read: Node, scope: Node) -> bool:
+    from iron_laws.engine.taint.definitions import _unconditional
+
+    block = write.parent
+    while block is not None and block != scope:
+        if block.type in ("block", "constructor_body") and _in_java_node(block, read):
+            return _unconditional(write, block)
+        block = block.parent
+    return False
+
+
+def _java_request_origin_at(src: SourceFile, scope: Node, receiver: Node, method: str, parameters: frozenset[str], depth: int, read: Node) -> bool:
+    from iron_laws.engine.taint.constants import in_dead_branch
+    from iron_laws.engine.taint.definitions import definitions
+
+    if receiver.type == "object_creation_expression":
+        wrapped = _wrapped_java_request(src, receiver, method)
+        if wrapped is None:
+            return False
+        for call in reversed(calls_within(src, scope)):
+            if call.node.start_byte < receiver.end_byte or call.node.end_byte > read.start_byte or len(call.args) != 1:
+                continue
+            label, owner = call.node.child_by_field_name("name"), call.node.child_by_field_name("object")
+            if label is None or owner is None or src.text_of(label) != "setRequest" or enclosing_function(call.node, Lang.JAVA) != scope:
+                continue
+            if _separate_java_branches(call.node, read, scope) or in_dead_branch(src, call.node):
+                continue
+            if _request_wrapper_alias(src, scope, owner, receiver):
+                if _java_request_origin(src, scope, call.args[0], method, parameters, depth + 1, read=read):
+                    return True
+                if _request_write_dominates(call.node, read, scope):
+                    return False
+        return _java_request_origin(src, scope, wrapped, method, parameters, depth + 1, read=read)
+    if receiver.type != "identifier":
+        return False
+    name = src.text_of(receiver)
+    values = (value for value in definitions(src, scope, name) if value.end_byte <= receiver.start_byte)
+    for value in sorted(values, key=lambda item: item.start_byte, reverse=True):
+        if enclosing_function(value, Lang.JAVA) != scope or _separate_java_branches(value, receiver, scope) or in_dead_branch(src, value):
+            continue
+        if _java_request_origin(src, scope, value, method, parameters, depth + 1, read=read):
+            return True
+        if _request_write_dominates(value, receiver, scope):
+            return False
+    return name in parameters
+
+
+def _request_wrapper_alias(src: SourceFile, scope: Node, reference: Node, wrapper: Node, depth: int = 0) -> bool:
+    from iron_laws.engine.taint.definitions import reaching_definitions
+
+    node = _request_receiver(reference)
+    if node == wrapper:
+        return True
+    if depth > 8 or node.type != "identifier":
+        return False
+    values = [value for value in reaching_definitions(src, scope, src.text_of(node), node.start_byte) if value.end_byte <= node.start_byte]
+    return len(values) == 1 and _request_wrapper_alias(src, scope, values[0], wrapper, depth + 1)
+
+
+def _wrapped_java_request(src: SourceFile, value: Node, method: str) -> Node | None:
+    kind, args = value.child_by_field_name("type"), value.child_by_field_name("arguments")
+    if kind is None or args is None:
+        return None
+    sources = [child for child in args.named_children if "comment" not in child.type]
+    if len(sources) != 1 or not _java_servlet_type(src, kind, _SERVLET_WRAPPERS):
+        return None
+    body = next((child for child in value.named_children if child.type == "class_body"), None)
+    if body is None:
+        return sources[0]
+    for member in body.named_children:
+        if member.type in ("block", "field_declaration"):
+            return None  # 인스턴스 초기화가 감싼 요청을 교체할 수 있다
+        label = member.child_by_field_name("name")
+        if member.type != "method_declaration" or label is None:
+            continue
+        declared = src.text_of(label)
+        if declared in ("getRequest", "setRequest"):
+            return None
+        if declared != method:
+            continue
+        implementation = member.child_by_field_name("body")
+        statements = [part for part in implementation.named_children if "comment" not in part.type] if implementation is not None else []
+        if len(statements) != 1 or statements[0].type != "return_statement":
+            return None
+        returns = statements[0].named_children
+        delegated = returns[0] if len(returns) == 1 and returns[0].type == "method_invocation" else None
+        parent = delegated.child_by_field_name("object") if delegated is not None else None
+        delegate_name = delegated.child_by_field_name("name") if delegated is not None else None
+        if parent is None or parent.type != "super" or delegate_name is None or src.text_of(delegate_name) != method:
+            return None
+    return sources[0]
+
+
+def _java_request_source(src: SourceFile, text: str, at: Node | None) -> bool:
+    if src.lang is not Lang.JAVA or at is None or "get" not in text:
+        return False
+    scope = enclosing_function(at, Lang.JAVA)
+    if scope is None:
+        return False
+    names = _java_request_names(src, scope)
+    if not names:
+        return False
+    data = text.encode("utf-8")
+    for call in calls_within(src, at):
+        receiver = call.node.child_by_field_name("object")
+        method = call.node.child_by_field_name("name")
+        if receiver is None or method is None:
+            continue
+        label = src.text_of(method)
+        if label in _SERVLET_INPUT_METHODS and enclosing_function(call.node, Lang.JAVA) == scope:
+            # 앞에서 성격을 확인한 중첩 호출은 text에서 공백 처리돼 있을 수 있다.
+            start, stop = method.start_byte - at.start_byte, method.end_byte - at.start_byte
+            if data[start:stop] == src.data[method.start_byte:method.end_byte] and _java_request_origin(src, scope, receiver, label, names):
+                return True
+    return False
+
+
 def file_source_in(src: SourceFile, text: str, cli: bool, at: Node | None = None) -> bool:
-    """파일 단위 정보까지 써서 text에 입력 원천이 있는지 본다(C# 요청 객체는 at을 감싼 함수의 선언 형식으로 정한다)"""
+    """파일 정보와 요청 객체의 선언 형식으로 text에 입력 원천이 있는지 본다."""
     if _source_in(text, cli, src.lang, archive_file(src)):
         return True
+    if src.lang is Lang.JAVA:
+        return _java_request_source(src, text, at)
     pattern = _cs_request_source(src, at)
     return pattern is not None and pattern.search(text) is not None
 

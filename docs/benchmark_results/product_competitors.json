@@ -1,0 +1,96 @@
+{
+  "case_count": 106,
+  "rules_sha256": "43b45d8719a2f40ca83a0b88750ca4bd3583baa9b48380ef9d28d4c51bae966e",
+  "semgrep": {
+    "version": "1.179.0",
+    "errors": 0,
+    "all": {
+      "risky_detected": "28/36",
+      "benign_flagged": "17/36",
+      "bypass_rejected": "8/34",
+      "missed_but_surfaced_as_unknown": "0/8",
+      "analysis_coverage": {
+        "risky": "36/36",
+        "benign": "36/36",
+        "bypass": "34/34"
+      }
+    },
+    "holdout": {
+      "risky_detected": "5/9",
+      "benign_flagged": "2/9",
+      "bypass_rejected": "2/7",
+      "missed_but_surfaced_as_unknown": "0/4",
+      "analysis_coverage": {
+        "risky": "9/9",
+        "benign": "9/9",
+        "bypass": "7/7"
+      }
+    },
+    "rules": "p/default",
+    "image_digest": "sha256:afedba51358cf15009a106098bc625c7c67d632d6c3ec9413db950321c0b554e"
+  },
+  "iron_laws": {
+    "tool": "iron-laws",
+    "version": "1.14.0",
+    "config": "기본 규칙(확정 지적만 탐지로 셈)",
+    "all": {
+      "risky_detected": "36/36",
+      "benign_flagged": "0/36",
+      "bypass_rejected": "34/34",
+      "missed_but_surfaced_as_unknown": "0/0",
+      "analysis_coverage": {
+        "risky": "36/36",
+        "benign": "36/36",
+        "bypass": "34/34"
+      }
+    },
+    "holdout": {
+      "risky_detected": "9/9",
+      "benign_flagged": "0/9",
+      "bypass_rejected": "7/7",
+      "missed_but_surfaced_as_unknown": "0/0",
+      "analysis_coverage": {
+        "risky": "9/9",
+        "benign": "9/9",
+        "bypass": "7/7"
+      }
+    }
+  },
+  "codeql": {
+    "version": "2.27.2",
+    "query_suite": "security-extended",
+    "java_build_mode": "none",
+    "java_case_databases": 4,
+    "all": {
+      "risky_detected": "21/36",
+      "benign_flagged": "15/36",
+      "bypass_rejected": "19/34",
+      "missed_but_surfaced_as_unknown": "0/15",
+      "analysis_coverage": {
+        "risky": "36/36",
+        "benign": "36/36",
+        "bypass": "34/34"
+      }
+    },
+    "holdout": {
+      "risky_detected": "2/9",
+      "benign_flagged": "1/9",
+      "bypass_rejected": "0/7",
+      "missed_but_surfaced_as_unknown": "0/7",
+      "analysis_coverage": {
+        "risky": "9/9",
+        "benign": "9/9",
+        "bypass": "7/7"
+      }
+    },
+    "bundle_digest": "sha256:f24406b1557c506133db1f972758ee64f14eb3587a53367a1bd737f24495ea97"
+  },
+  "codeql_extraction": {
+    "java": 4,
+    "javascript": 18,
+    "python": 84
+  },
+  "dataset": "tests/semantic_corpus.py, tests/semantic_holdout.py",
+  "common_case_count": 106,
+  "scoring": "main_file_primary_start_line"
+}

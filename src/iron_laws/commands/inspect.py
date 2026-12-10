@@ -16,6 +16,7 @@ from iron_laws.commands.common import (
     index_app,
     spec_app,
 )
+from iron_laws.commands.hook import hook_command
 from iron_laws.core.config import ConfigError, load_config
 
 
@@ -68,6 +69,7 @@ def deps_command(
     fail_on: str = typer.Option("any", "--fail-on", help="any(권고가 하나라도 있으면 실패), high, critical, never"),
     output: Path | None = typer.Option(None, "--output", "-o", help="저장 파일"),
     reachability: bool = typer.Option(False, "--reachability", help="권고에 영향 함수 정보가 있으면 코드가 그 함수를 부르는지 봅니다(reachable / no_evidence / undetermined)"),
+    maven_sbom: Path | None = typer.Option(None, "--maven-sbom", help="매니페스트와 함께 검사할 신뢰된 Maven 빌드의 CycloneDX JSON"),
     vex_decisions: Path | None = typer.Option(None, "--vex-decisions", help="사람이 남긴 VEX 판정 기록(JSON). not_affected는 이 기록에 justification이 있을 때만 씁니다"),
     timestamp: str | None = typer.Option(None, "--timestamp", help="openvex 문서 시각(ISO 8601). 생략하면 현재 시각"),
 ):
@@ -78,6 +80,7 @@ def deps_command(
     from iron_laws.deps import report as dep_report
     from iron_laws.deps.advise import analyze
     from iron_laws.deps.lockfiles import find_lock_files, parse_lock
+    from iron_laws.deps.maven_sbom import read_maven_sbom
     from iron_laws.deps.osv import load_db
 
     if fmt not in ("markdown", "json", "prompt", "openvex") or fail_on not in ("any", "high", "critical", "never"):
@@ -95,7 +98,16 @@ def deps_command(
         err.print("[bold red]권고 목록이 비어 있습니다. OSV에서 받은 `all.zip`이 든 폴더를 지정하세요(비어 있는 목록을 '취약점 없음'으로 보지 않습니다).[/bold red]")
         raise typer.Exit(2)
     locks, results = [], []
-    for file in find_lock_files(path):
+    if maven_sbom is not None:
+        try:
+            inventory = read_maven_sbom(maven_sbom)
+        except (OSError, ValueError, RecursionError) as e:
+            err.print(f"[bold red]Maven SBOM을 읽지 못했습니다: {escape(str(e))}[/bold red]")
+            raise typer.Exit(2) from e
+        locks.append(inventory)
+        results.append(analyze(inventory, db))
+    manifests = [] if maven_sbom is not None and path.resolve() == maven_sbom.resolve() else find_lock_files(path)
+    for file in manifests:
         try:
             lock = parse_lock(file)
         except (OSError, ValueError, KeyError) as e:
@@ -107,7 +119,7 @@ def deps_command(
     if reachability or fmt == "openvex":
         from iron_laws.core.scanner import AuditScanner
 
-        dep_report.attach_reachability(data, AuditScanner(path)._read_sources())
+        dep_report.attach_reachability(data, AuditScanner(path)._read_sources(), locks)
     if fmt == "openvex":
         from datetime import UTC, datetime
 
@@ -333,41 +345,7 @@ def tenancy_command(
     console.print(table)
 
 
-@app.command("hook")
-def hook_command(
-    agent: str = typer.Argument(..., help="claude-code, codex, cursor"),
-    fail_on: str = typer.Option("HIGH", "--fail-on", help="이 심각도 이상 지적이 있으면 에이전트에게 되돌립니다(CRITICAL, HIGH, MEDIUM, LOW)"),
-    limit: int = typer.Option(10, "--limit", min=1, help="되돌릴 최대 지적 수"),
-    event: str | None = typer.Option(None, "--event", help="입력에 hook_event_name이 없을 때 시점을 지정합니다(edit, stop, start)"),
-):
-    """
-    코딩 에이전트 훅. 표준 입력의 훅 JSON에서 시점(편집 직후·종료 직전·세션 시작)을 읽어 처리합니다.
-    편집 직후는 바뀐 파일을, 종료 직전은 세션에서 편집한 파일을 점검해 기준 이상 지적이 있으면 에이전트에게 되돌립니다.
-    세션 시작은 프로젝트 언어에 해당하는 규칙을 지침으로 넘깁니다. 에이전트별 입력·응답 형식은 docs/AGENT_INTEGRATION.md를 보십시오.
-    """
-    import sys
-
-    from iron_laws.core.agent_hook import AGENTS, handle
-    from iron_laws.core.models import Severity
-
-    if agent not in AGENTS:
-        err.print(f"[bold red]지원하는 에이전트: {', '.join(AGENTS)}[/bold red]")
-        raise typer.Exit(2)
-    try:
-        payload = json.loads(sys.stdin.read() or "{}")
-        threshold = Severity(fail_on.upper())
-        if not isinstance(payload, dict):
-            raise ValueError("훅 입력은 JSON 객체여야 합니다")
-    except ValueError as e:
-        err.print(f"[bold red]입력 오류: {escape(str(e))}[/bold red]")
-        raise typer.Exit(2) from e
-    result = handle(agent, payload, threshold, limit, event)
-    if result.stdout:
-        sys.stdout.write(result.stdout if result.stdout.endswith("\n") else result.stdout + "\n")
-    if result.stderr:
-        sys.stderr.write(result.stderr)
-    raise typer.Exit(result.exit_code)
-
+app.command("hook")(hook_command)
 
 @app.command("sbom")
 def sbom_command(

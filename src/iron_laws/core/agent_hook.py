@@ -22,11 +22,12 @@ from pathlib import Path
 
 from iron_laws.core.display import UNTRUSTED_NOTE, display_text
 from iron_laws.core.git_safe import run_git
+from iron_laws.core.hook_protocol import AGENTS as AGENTS
+from iron_laws.core.hook_protocol import HookResult as HookResult
 from iron_laws.core.models import Severity, Violation
 
 logger = logging.getLogger(__name__)
 
-AGENTS = ("claude-code", "codex", "cursor")
 EDIT_EVENTS = {"posttooluse", "afterfileedit"}
 STOP_EVENTS = {"stop"}
 START_EVENTS = {"sessionstart"}
@@ -50,13 +51,6 @@ class HookEvent:
     cwd: Path
     files: list[Path] = field(default_factory=list)
     continuing: bool = False  # 이 종료가 앞선 훅 응답으로 이어진 것인가
-
-
-@dataclass
-class HookResult:
-    exit_code: int = 0
-    stdout: str = ""
-    stderr: str = ""
 
 
 def _event_name(payload: dict, forced: str | None) -> str:
@@ -162,10 +156,10 @@ def project_root(target: Path, cwd: Path | None = None) -> Path:
     return folder
 
 
-def _scan_in_project(target: Path, cwd: Path | None) -> tuple[list[Violation], str | None, list[str]]:
+def _scan_in_project(target: Path, cwd: Path | None) -> tuple[list[Violation], str | None, list[str], bool]:
     """파일 하나를 그 파일이 속한 프로젝트의 설정·기준선·상대 경로로 점검한다. 설정에서 제외한 파일이면 빈 결과다.
     기준선이 있으면 기준선에 없던 지적과 다시 볼 지적만 돌려준다. 함께 돌려주는 값은 그 프로젝트 설정의 단계(stage)와
-    점검하지 못한 사유(오류 진단)다. 사유가 있으면 지적이 없어도 안전하다는 뜻이 아니다."""
+    점검하지 못한 사유(오류 진단), 구문 분석을 포함한 점검 완료 여부다."""
     from iron_laws.core.baseline import load_baseline
     from iron_laws.core.config import ConfigError, load_config
     from iron_laws.core.scanner import AuditScanner
@@ -174,7 +168,7 @@ def _scan_in_project(target: Path, cwd: Path | None) -> tuple[list[Violation], s
     config, _source = load_config(root)
     rel = target.resolve().relative_to(root)
     if AuditScanner(root, config=config.model_copy(deep=True))._matching_exclude(target.resolve()) is not None:
-        return [], config.stage, []
+        return [], config.stage, [], False
     baseline_path = root / BASELINE_NAME
     baseline = None
     if baseline_path.is_file():
@@ -189,10 +183,11 @@ def _scan_in_project(target: Path, cwd: Path | None) -> tuple[list[Violation], s
     if baseline is not None:
         violations = [v for v in violations if v.baseline_status is None or v.baseline_status.value in ("new", "review")]
     gaps = [d.message for d in report.diagnostics if d.severity == "error"]
-    return violations, config.stage, gaps
+    checked = report.summary.scan_status == "complete" and not any(d.kind == "parse" for d in report.diagnostics)
+    return violations, config.stage, gaps, checked
 
 
-def blocking_findings(files: list[Path], threshold: Severity, cwd: Path | None = None, gaps: list[tuple[Path, str]] | None = None) -> list[tuple[Path, Violation]]:
+def blocking_findings(files: list[Path], threshold: Severity, cwd: Path | None = None, gaps: list[tuple[Path, str]] | None = None, checked_files: list[str] | None = None) -> list[tuple[Path, Violation]]:
     """막을 지적. 프로젝트 설정에 단계(stage)가 있으면 단계 정책으로, 없으면 threshold 이상 심각도로 정한다(core/gating.py)
     gaps를 주면 점검하지 못한 파일과 사유를 거기에 더한다."""
     from iron_laws.core.gating import blocks, stage_policy
@@ -201,7 +196,9 @@ def blocking_findings(files: list[Path], threshold: Severity, cwd: Path | None =
     for target in files:
         if not target.is_file():
             continue
-        violations, stage, reasons = _scan_in_project(target, cwd)
+        violations, stage, reasons, checked = _scan_in_project(target, cwd)
+        if checked and checked_files is not None:
+            checked_files.append(target.resolve().as_posix())
         if gaps is not None:
             gaps.extend((target, reason) for reason in reasons)
         policy = stage_policy(stage, threshold.value)
@@ -320,6 +317,8 @@ def feedback_text(found: list[tuple[Path, Violation]], threshold: Severity, limi
     lines = [f"오철칙: {label}에 {threshold.value} 이상 지적 {len(found)}건이 있습니다. {action}", UNTRUSTED_NOTE]
     for _, v in found[:limit]:
         lines.append(f"- {v.rule_id} {v.severity.value} {display_text(v.file_path.as_posix())}:{v.line_number} {display_text(v.message)}")
+        if v.finding_id:
+            lines.append(f"  지적 ID: {v.finding_id}")
         if v.how_to_fix:
             lines.append(f"  고치는 방법: {v.how_to_fix}")
     return "\n".join(lines) + "\n"
@@ -371,7 +370,7 @@ def start_text(cwd: Path, threshold: Severity) -> str:
     return text
 
 
-def handle(agent: str, payload: dict, threshold: Severity, limit: int, forced: str | None = None) -> HookResult:
+def handle(agent: str, payload: dict, threshold: Severity, limit: int, forced: str | None = None, *, confine_root: Path | None = None) -> HookResult:
     event = parse_event(payload, forced)
     if event.kind == "ignore":
         return HookResult()
@@ -383,6 +382,8 @@ def handle(agent: str, payload: dict, threshold: Severity, limit: int, forced: s
         if event.continuing:
             return HookResult()
         recorded = recorded_files(agent, event.session)[-50:]
+        if confine_root is not None:
+            recorded = [file for file in recorded if file.resolve().is_relative_to(confine_root)]
         gaps: list[tuple[Path, str]] = []
         found = blocking_findings(recorded, threshold, event.cwd, gaps) + structure_findings(recorded, threshold, event.cwd)
         parts = [feedback_text(found, threshold, limit, "끝내기 전에 고치십시오.")] if found else []
@@ -407,7 +408,8 @@ def handle(agent: str, payload: dict, threshold: Severity, limit: int, forced: s
     root, globs = protected_globs(event.cwd)
     touched = [f for f in files if is_protected(f, root, globs)]
     gaps: list[tuple[Path, str]] = []
-    found = blocking_findings(files, threshold, event.cwd, gaps)
+    checked_files: list[str] = []
+    found = blocking_findings(files, threshold, event.cwd, gaps, checked_files)
     parts = [protected_notice(touched, root)] if touched else []
     if found:
         parts.append(feedback_text(found, threshold, limit, "고친 뒤 다시 저장하십시오."))
@@ -416,9 +418,9 @@ def handle(agent: str, payload: dict, threshold: Severity, limit: int, forced: s
     notes = duplicate_notes(agent, event.session, files, threshold, event.cwd)
     if notes:
         parts.append(notes)
-    if not parts:
-        return HookResult()
-    return _respond(agent, "edit", "".join(parts), event)
+    result = _respond(agent, "edit", "".join(parts), event) if parts else HookResult()
+    result.checked_files = checked_files
+    return result
 
 
 def _head_text(root: Path, rel: str) -> str | None:

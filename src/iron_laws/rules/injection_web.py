@@ -6,6 +6,7 @@ from tree_sitter import Node
 from iron_laws.core.models import Confidence, IronLaw, Severity, Violation
 from iron_laws.engine.ast_tools import (
     Call,
+    calls_within,
     enclosing_function,
     is_literal,
     iter_calls,
@@ -137,10 +138,9 @@ class XssRule(BaseRule):
         from iron_laws.engine.public_api import public_entries
 
         found = []
-        calls = list(iter_calls(src))
         for fn, params in public_entries(src):
-            for call in calls:
-                if not (fn.node.start_byte <= call.node.start_byte < fn.node.end_byte) or call.line in taken:
+            for call in calls_within(src, fn.node):
+                if call.line in taken:
                     continue
                 if not any(src.lang in sink.langs and sink.callee.search(call.callee) for sink in self.resp_sinks):
                     continue

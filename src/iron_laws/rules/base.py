@@ -60,6 +60,9 @@ class BaseRule(ABC):
             return True
         return src.lang in self.languages
 
+    def checks_file(self, src: SourceFile) -> bool:
+        return (self.include_tests or not src.is_test) and self.applies_to(src)
+
     def check(self, src: SourceFile) -> list[Violation]:
         """파일 단위 검사 후 위반 사항 리스트 반환. 프로젝트 단위 규칙은 구현하지 않아도 된다."""
         return []

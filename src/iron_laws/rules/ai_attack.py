@@ -10,7 +10,10 @@ AI 공격면 점검 계열(AIA): AI 에이전트·LLM 앱·AI 코딩 도구를 �
 import base64
 import binascii
 import json
+import logging
 import re
+import tomllib
+from urllib.parse import urlsplit
 
 from iron_laws.core.models import Confidence, IronLaw, RuleLayer, Severity, Violation
 from iron_laws.engine.source import SourceFile
@@ -46,7 +49,17 @@ AUTO_APPROVE_ARGS = re.compile(r"--dangerously-skip-permissions|--yolo\b|--auto-
 SECRET_ARG = re.compile(r"(?i)(password|passwd|secret|token|api[_-]?key|credential)")
 URL_CREDENTIAL = re.compile(r"://[^/\s:@]*:[^/\s@]+@")  # 사용자 이름이 비어 있는 redis://:비밀@호스트 형태도 포함
 ENV_REFERENCE = re.compile(r"^\s*\$\{?[A-Za-z_][A-Za-z0-9_]*\}?\s*$|^\s*<[^>]+>\s*$|^\s*$")
-LOCAL_HOSTS = ("localhost", "127.0.0.1", "[::1]", "0.0.0.0")
+logger = logging.getLogger(__name__)
+
+
+def _agent_toml(src: SourceFile) -> dict | None:
+    if src.path.parts[-2:] != (".codex", "config.toml"):
+        return None
+    try:
+        return tomllib.loads(src.text)
+    except tomllib.TOMLDecodeError as error:
+        logger.debug("에이전트 설정을 해석하지 못했습니다: %s", type(error).__name__)
+        return None
 
 
 class AiAttackRule(BaseRule):
@@ -193,6 +206,7 @@ def _unpinned_package(command: str, args: list[str]) -> str | None:
 
 
 class McpConfigRule(AiAttackRule):
+    version = 2
     rule_id = "AIA-102"
     name = "MCP 서버 설정의 공급망·인증 위험 탐지"
     severity = Severity.MEDIUM
@@ -208,23 +222,27 @@ class McpConfigRule(AiAttackRule):
     )
 
     def applies_to(self, src: SourceFile) -> bool:
-        return src.kind == "json" and src.path.name.lower() in MCP_FILE_NAMES
+        return src.kind == "json" and src.path.name.lower() in MCP_FILE_NAMES or src.path.parts[-2:] == (".codex", "config.toml")
 
     def check(self, src: SourceFile) -> list[Violation]:
         if not self.applies_to(src):
             return []
-        try:
-            data = json.loads(src.text)
-        except ValueError:  # iron-laws: ignore[IL-301] 깨진 JSON은 MCP 설정으로 읽을 수 없으니 이 규칙의 대상이 아니다(문법 오류는 다른 점검 몫)
-            return []
-        servers = data.get("mcpServers") or data.get("servers") if isinstance(data, dict) else None
+        if src.kind == "toml":
+            data = _agent_toml(src)
+            servers = data.get("mcp_servers") if data else None
+        else:
+            try:
+                data = json.loads(src.text)
+            except ValueError:  # iron-laws: ignore[IL-301] 문법이 틀린 JSON을 MCP 정책으로 판정하지 않는다
+                return []
+            servers = (data.get("mcpServers") or data.get("servers")) if isinstance(data, dict) else None
         if not isinstance(servers, dict):
             return []
         found: list[Violation] = []
         for name, spec in servers.items():
             if not isinstance(spec, dict):
                 continue
-            base = _line_of(src, f'"{name}"')
+            base = _line_of(src, f"mcp_servers.{name}" if src.kind == "toml" else f'"{name}"')
             command, args = str(spec.get("command") or ""), spec.get("args") or []
             args = args if isinstance(args, list) else []
             # 메시지에 서버·패키지 이름을 넣지 않는다. 비밀 가림이 따옴표로 묶인 값을 함께 가리므로 위치(줄)로 알려 준다
@@ -232,18 +250,29 @@ class McpConfigRule(AiAttackRule):
             if package:
                 found.append(self.at_line(src, _line_of(src, package, base), "이 MCP 서버가 버전을 고정하지 않은 패키지를 실행합니다.", severity=Severity.MEDIUM))
             url = str(spec.get("url") or spec.get("serverUrl") or "")
-            if url.startswith("http://") and not any(host in url for host in LOCAL_HOSTS):
+            if self._unprotected_http(url):
                 found.append(self.at_line(src, _line_of(src, url, base), "이 MCP 서버가 암호화되지 않은 http 주소를 씁니다.", severity=Severity.MEDIUM))
             if URL_CREDENTIAL.search(url) or any(URL_CREDENTIAL.search(str(a)) for a in args):
                 found.append(self.at_line(src, _line_of(src, "://", base), "이 MCP 서버의 주소나 인자에 비밀번호가 직접 적혀 있습니다.", severity=Severity.HIGH))
             else:
                 secret_line = self._literal_secret(spec, args)
                 if secret_line:
-                    found.append(self.at_line(src, _line_of(src, secret_line, base), "이 MCP 서버의 설정에 비밀로 보이는 값이 직접 적혀 있습니다. 환경변수로 넘기세요.", severity=Severity.HIGH))
+                    found.append(self.at_line(src, _line_of(src, secret_line.strip('"'), base), "이 MCP 서버의 설정에 비밀로 보이는 값이 직접 적혀 있습니다. 환경변수로 넘기세요.", severity=Severity.HIGH))
             approved = self._auto_approved(spec, args)
             if approved:
-                found.append(self.at_line(src, _line_of(src, approved, base), "이 MCP 서버의 도구 호출이 자동 승인으로 설정되어 있습니다.", severity=Severity.MEDIUM, confidence=Confidence.REVIEW))
+                found.append(self.at_line(src, _line_of(src, approved.strip('"'), base), "이 MCP 서버의 도구 호출이 자동 승인으로 설정되어 있습니다.", severity=Severity.MEDIUM, confidence=Confidence.REVIEW))
         return found
+
+    @staticmethod
+    def _unprotected_http(url: str) -> bool:
+        if not url.lower().startswith("http://"):
+            return False
+        try:
+            host = urlsplit(url).hostname
+        except ValueError as error:
+            logger.debug("MCP 서버 호스트를 해석하지 못했습니다: %s", type(error).__name__)
+            return True
+        return host not in {"localhost", "127.0.0.1", "::1"}
 
     @staticmethod
     def _literal_secret(spec: dict, args: list) -> str:
@@ -252,7 +281,8 @@ class McpConfigRule(AiAttackRule):
         for key, value in env.items():
             if SECRET_ARG.search(str(key)) and isinstance(value, str) and not ENV_REFERENCE.match(value):
                 return f'"{key}"'
-        headers = spec.get("headers") if isinstance(spec.get("headers"), dict) else {}
+        headers = spec.get("headers") or spec.get("http_headers")
+        headers = headers if isinstance(headers, dict) else {}
         for key, value in headers.items():
             if re.search(r"(?i)authorization|api[-_]?key|token", str(key)) and isinstance(value, str) and not ENV_REFERENCE.match(re.sub(r"(?i)^(bearer|basic)\s+", "", value)):
                 return f'"{key}"'
@@ -277,6 +307,29 @@ class McpConfigRule(AiAttackRule):
                 return str(arg)
         return ""
 
+
+class AgentPermissionRule(AiAttackRule):
+    rule_id = "AIA-111"
+    name = "코딩 에이전트의 제한 없는 실행·승인 설정 탐지"
+    severity = Severity.MEDIUM
+    sensitive_snippet = True
+    plain = "파일 접근 제한과 승인 관문을 함께 풀면 에이전트 실행이 프로젝트 밖의 자료나 외부 연결까지 건드릴 수 있습니다."
+    how_to_fix = "업무에 필요한 쓰기 경로와 네트워크 범위를 지정하고 범위를 벗어나는 실행은 서면 정책이나 승인으로 제한하세요."
+
+    def applies_to(self, src: SourceFile) -> bool:
+        return src.path.parts[-2:] == (".codex", "config.toml")
+
+    def check(self, src: SourceFile) -> list[Violation]:
+        data = _agent_toml(src)
+        if data is None or data.get("approval_policy") != "never":
+            return []
+        sandbox = data.get("sandbox_mode")
+        workspace = data.get("sandbox_workspace_write")
+        if sandbox == "danger-full-access":
+            return [self.at_line(src, _line_of(src, "sandbox_mode"), "이 설정은 파일 접근 제한과 실행 승인 요청을 함께 해제합니다. 실제 집행 정책과 감사 기록을 확인하세요.", confidence=Confidence.REVIEW)]
+        if sandbox == "workspace-write" and isinstance(workspace, dict) and workspace.get("network_access") is True:
+            return [self.at_line(src, _line_of(src, "network_access"), "이 설정은 작업 공간 쓰기와 네트워크 연결을 승인 요청 없이 허용합니다. 실제 허용 대상과 연결 기록을 확인하세요.", confidence=Confidence.REVIEW)]
+        return []
 
 class ModelLoadingRule(AiAttackRule):
     rule_id = "AIA-106"

@@ -18,6 +18,7 @@ INDEX_ERRORS = (ValueError, KeyError, AttributeError, IndexError, TypeError, Rec
 class ProjectReports:
     routes: list[dict] = field(default_factory=list)
     tenancy: list[dict] | None = None
+    access_trace: dict | None = None
     eol: object = None  # review_rules_versions.EolReport
     counters: dict[str, int] = field(default_factory=dict)
     diagnostics: list[Diagnostic] = field(default_factory=list)
@@ -31,14 +32,22 @@ def collect_project_reports(project: ProjectContext, baseline_loaded: bool) -> P
         out.diagnostics.append(
             Diagnostic(kind="baseline", severity="info", message="기준선에 라우트 목록이 없어 공격 표면 비교(AI-127)를 하지 않았습니다. 기준선을 다시 만들면 비교합니다.")
         )
+    routes = []
     try:
-        out.routes = [r.as_row() for r in project.routes()]
+        routes = project.routes()
+        out.routes = [r.as_row() for r in routes]
     except INDEX_ERRORS as error:
         out.diagnostics.append(Diagnostic(kind="rule_error", severity="error", message=f"라우트 색인 작성 중 오류: {type(error).__name__}"))
     if project.config.tenancy.active:
+        from iron_laws.core.access_trace import access_traces
         from iron_laws.rules.ai_code_tenancy import tenancy_rows
 
-        out.tenancy = [row.as_row() for row, _src, _node in tenancy_rows(project)]
+        rows = tenancy_rows(project)
+        out.tenancy = [row.as_row() for row, _src, _node in rows]
+        try:
+            out.access_trace = access_traces(project, routes, rows)
+        except INDEX_ERRORS as error:
+            out.diagnostics.append(Diagnostic(kind="rule_error", severity="error", message=f"라우트·매퍼 경로를 분석하지 못했습니다: {type(error).__name__}"))
     out.eol = eol_report(project)
     if out.eol.error is not None:
         out.diagnostics.append(

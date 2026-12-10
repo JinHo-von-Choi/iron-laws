@@ -403,6 +403,8 @@ Python 위험 모듈의 별칭(`import os as o`), 가져온 이름(`from os impo
 
 ### 6.4 CWE-Bench-Java(실제 오픈소스 CVE)
 
+현재 측정 도구는 집계 범위를 제품 코드 메서드로 고정한다. 데이터셋의 메서드 목록에 제품 코드와 시험 코드가 섞여 있으면 시험 파일 경로를 따로 기록한다. 시험 메서드 라벨만 있는 쪽은 `test_methods_only`로 집계한다. 제품 메서드의 위치를 일부만 찾거나 대상 파일을 분석하지 못하면 `coverage_gap`으로 집계한다.
+
 - 데이터: CWE-Bench-Java 커밋 `afe0ebd0adc237abb46255f9cd479b1d71819136`(사례 120개)
 - 측정 도구 `benchmarks/cwe_bench_java.py`, 원시 결과 `docs/benchmark_results/cwe_bench_java.json`(기본 설정)과 `cwe_bench_java_public_api.json`(공개 API 모드)
 - 사례마다 취약한 커밋과 고친 커밋의 프로젝트 전체를 점검한다. 데이터가 지목한 취약 메서드 안에 해당 규칙(CWE-22 → IL-502, CWE-78 → IL-504, CWE-79 → IL-505, CWE-94 → IL-503)의 지적이 있으면 취약한 쪽은 TP, 고친 쪽은 FP로 센다.

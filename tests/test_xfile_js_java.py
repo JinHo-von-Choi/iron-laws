@@ -160,6 +160,164 @@ def test_java_static_helper_in_another_file(tmp_path: Path, ret, expected):
     assert lines_of(_scan(tmp_path, files).violations, "IL-504", "src/main/java/com/app/web/Run.java") == expected
 
 
+@pytest.mark.parametrize(("form", "extension"), [
+    ("qualified", ""), ("qualified", " extends Parent"), ("qualified", " extends javax.servlet.http.HttpServlet"),
+    ("static-import", ""), ("static-import", " implements Runnable"),
+])
+@pytest.mark.parametrize("external", [False, True])
+def test_java_package_static_calls_preserve_path_origin(tmp_path: Path, form, extension, external):
+    helper = """package demo.shared;
+public class Labels implements Runnable {
+  public void run() {}
+  public static String document(javax.servlet.http.HttpServletRequest incoming) {
+    return VALUE;
+  }
+}
+""".replace("VALUE", 'incoming.getParameter("document")' if external else '"welcome.txt"')
+    header = "import static demo.shared.Labels.document;" if form == "static-import" else "import demo.other.Labels;"
+    call = "document(request)" if form == "static-import" else "demo /* package */ .shared.Labels.document(request)"
+    caller = f"""package demo.web;
+{header}
+class Parent {{}}
+class Other {{ static String document(Object unused) {{ return "unrelated.txt"; }} }}
+class Reader{extension} {{
+  void separate() {{ String demo = "unrelated"; }}
+  public void run() {{}}
+  String open(javax.servlet.http.HttpServletRequest request) throws java.io.IOException {{
+    String label = {call};
+    return java.nio.file.Files.readString(java.nio.file.Path.of(label));
+  }}
+}}
+"""
+    report = _scan(tmp_path, {
+        "demo/shared/Labels.java": helper,
+        "demo/other/Labels.java": 'package demo.other; public class Labels { public static String document(Object unused) { return "other.txt"; } }',
+        "demo/web/Reader.java": caller,
+    })
+    assert bool(lines_of(report.violations, "IL-502", "demo/web/Reader.java")) == external
+
+
+def test_java_servlet_input_respects_reassignment_order(tmp_path: Path):
+    files = {"Documents.java": """import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletRequestWrapper;
+class Documents {
+  void read(HttpServletRequest incoming) throws java.io.IOException {
+    java.nio.file.Files.readString(java.nio.file.Path.of(incoming.getParameter("name")));
+    incoming = new HttpServletRequestWrapper(incoming) {
+      public String getParameter(String label) { return "manual.txt"; }
+    };
+    java.nio.file.Files.readString(java.nio.file.Path.of(incoming.getParameter("name")));
+  }
+}
+"""}
+    assert lines_of(_scan(tmp_path, files).violations, "IL-502", "Documents.java") == [5]
+
+
+def test_java_servlet_input_survives_a_conditional_write_and_standard_wrapper(tmp_path: Path):
+    files = {"Documents.java": """import jakarta.servlet.http.*;
+class Documents {
+  void read(HttpServletRequest incoming, boolean defaults) throws java.io.IOException {
+    if (defaults) incoming = new HttpServletRequestWrapper(incoming) {
+      public String getParameter(String label) { return "manual.txt"; }
+    };
+    incoming = new HttpServletRequestWrapper(incoming) {
+      public String getParameter(String label) { return super.getParameter(label); }
+    };
+    java.nio.file.Files.readString(java.nio.file.Path.of(incoming.getParameter("name")));
+  }
+}
+"""}
+    assert lines_of(_scan(tmp_path, files).violations, "IL-502", "Documents.java") == [10]
+
+
+@pytest.mark.parametrize("request_type", ["HttpServletRequest", "jakarta.servlet.http.HttpServletRequest"])
+def test_java_servlet_request_can_return_through_an_alias(tmp_path: Path, request_type):
+    code = """import java.util.*;
+import jakarta.servlet.http.*;
+class Documents {
+  void read(int jakarta, REQUEST_TYPE incoming) throws java.io.IOException {
+    var saved = incoming;
+    incoming = null;
+    incoming = saved;
+    java.nio.file.Files.readString(java.nio.file.Path.of((incoming).getParameter("name")));
+  }
+}
+""".replace("REQUEST_TYPE", request_type)
+    assert lines_of(_scan(tmp_path, {"Documents.java": code}).violations, "IL-502", "Documents.java") == [8]
+
+
+def test_java_servlet_sources_respect_branches_and_wrapper_replacement(tmp_path: Path):
+    code = """import jakarta.servlet.http.*;
+class Documents {
+  void choose(HttpServletRequest incoming, boolean select) throws java.io.IOException {
+    HttpServletRequest chosen = new HttpServletRequestWrapper(incoming) {
+      public String getParameter(String label) { return "manual.txt"; }
+    };
+    if (select) {
+      chosen = incoming;
+    } else {
+      java.nio.file.Files.readString(java.nio.file.Path.of(chosen.getParameter("name")));
+    }
+  }
+  void replace(HttpServletRequest incoming) throws java.io.IOException {
+    var wrapped = new HttpServletRequestWrapper(incoming);
+    var alias = wrapped;
+    alias.setRequest(new HttpServletRequestWrapper(incoming) {
+      public String getParameter(String label) { return "manual.txt"; }
+    });
+    java.nio.file.Files.readString(java.nio.file.Path.of(wrapped.getParameter("name")));
+    alias.setRequest(incoming);
+    java.nio.file.Files.readString(java.nio.file.Path.of(wrapped.getParameter("name")));
+  }
+}
+"""
+    assert lines_of(_scan(tmp_path, {"Documents.java": code}).violations, "IL-502", "Documents.java") == [21]
+
+
+def test_java_unresolved_parent_keeps_the_servlet_input_as_a_gap(tmp_path: Path):
+    code = """class Documents implements external.Listener {
+  void read(jakarta.servlet.http.HttpServletRequest incoming) throws java.io.IOException {
+    java.nio.file.Files.readString(java.nio.file.Path.of(incoming.getParameter("name")));
+  }
+}
+"""
+    report = _scan(tmp_path, {"Documents.java": code})
+    assert lines_of(report.violations, "IL-502", "Documents.java") == []
+    assert any(point.line == 3 and point.family == "path" and point.state == "unresolved" for point in report.coverage_ledger.points)
+
+
+def test_java_inherited_request_type_does_not_provide_servlet_input(tmp_path: Path):
+    files = {
+        "Parent.java": 'class Parent { static class HttpServletRequest { String getParameter(String name) { return "manual.txt"; } } }',
+        "Documents.java": """import jakarta.servlet.http.HttpServletRequest;
+class Documents extends Parent {
+  void read(HttpServletRequest incoming) throws java.io.IOException {
+    java.nio.file.Files.readString(java.nio.file.Path.of(incoming.getParameter("name")));
+  }
+}
+""",
+    }
+    assert lines_of(_scan(tmp_path, files).violations, "IL-502", "Documents.java") == []
+
+
+def test_java_package_name_shadow_does_not_resolve_another_class(tmp_path: Path):
+    files = {
+        "demo/shared/Labels.java": 'package demo.shared; class Labels { static String name(String value) { return "fixed"; } }',
+        "demo/web/Reader.java": """package demo.web;
+class Reader {
+  static class Local { final Group shared = new Group(); }
+  static class Group { final Names Labels = new Names(); }
+  static class Names { String name(String value) { return value; } }
+  String open(javax.servlet.http.HttpServletRequest request) throws java.io.IOException {
+    Local demo = new Local();
+    return java.nio.file.Files.readString(java.nio.file.Path.of(demo.shared.Labels.name(request.getParameter("document"))));
+  }
+}
+""",
+    }
+    assert lines_of(_scan(tmp_path, files).violations, "IL-502", "demo/web/Reader.java") == [8]
+
+
 def test_java_same_named_classes_are_a_gap(tmp_path: Path):
     files = {
         "src/main/java/com/a/Text.java": JAVA_HELPER.format(ret='"uptime"').replace("com.app.util", "com.a"),

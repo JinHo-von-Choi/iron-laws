@@ -27,6 +27,7 @@ from iron_laws.engine.taint.constants import (
 )
 from iron_laws.engine.taint.definitions import reaching_definitions
 from iron_laws.engine.taint.nodes import ternary_parts
+from iron_laws.engine.xfile_java import method_declared_in_enclosing_type
 
 
 def is_closed_value(src: SourceFile, node: Node | None, depth: int = 0) -> bool:
@@ -132,12 +133,12 @@ def _helper_returns_closed(src: SourceFile, call: Node, depth: int) -> bool:
     """같은 파일에 이름·인자 수가 같은 메서드가 하나뿐이고 그 메서드의 모든 반환값이 상수이면 True"""
     name = call.child_by_field_name("name")
     args = call.child_by_field_name("arguments")
-    if src.lang is not Lang.JAVA or name is None or args is None:
+    if src.lang is not Lang.JAVA or name is None or args is None or call.child_by_field_name("object") is not None:
         return False
     method, count = src.text_of(name), len([a for a in args.named_children if "comment" not in a.type])
     candidates = []
     for n in src.nodes:
-        if n.type == "method_declaration" and src.text_of(n.child_by_field_name("name") or n) == method:
+        if n.type == "method_declaration" and method_declared_in_enclosing_type(n, call) and src.text_of(n.child_by_field_name("name") or n) == method:
             params = n.child_by_field_name("parameters")
             if params is not None and len([p for p in params.named_children if p.type in ("formal_parameter", "spread_parameter")]) == count:
                 candidates.append(n)

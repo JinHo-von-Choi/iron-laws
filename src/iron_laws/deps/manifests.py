@@ -10,6 +10,7 @@ import re
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
+from xml.etree import ElementTree
 
 from iron_laws.deps.versions import normalize_name
 
@@ -46,6 +47,23 @@ class MavenDependency:
 
 
 POM_PROPERTY = re.compile(r"\$\{([^}]+)\}")
+
+
+def pom_project_coordinate(text: str) -> tuple[str, str] | None:
+    if "<!DOCTYPE" in text.upper():
+        return None
+    try:
+        project = ElementTree.fromstring(text)
+    except ElementTree.ParseError:  # iron-laws: ignore[IL-301] 좌표를 읽지 못한 모듈의 도달성은 미확인이다
+        return None
+    if project.tag.rsplit("}", 1)[-1] != "project" or (project.findtext("{*}packaging") or "").strip() == "pom":
+        return None
+    group = project.findtext("{*}groupId") or project.findtext("{*}parent/{*}groupId")
+    artifact = project.findtext("{*}artifactId")
+    version = project.findtext("{*}version") or project.findtext("{*}parent/{*}version")
+    if not all(value and re.fullmatch(r"[A-Za-z0-9_.-]+", value.strip()) for value in (group, artifact, version)):
+        return None
+    return normalize_name("Maven", f"{group.strip()}:{artifact.strip()}"), version.strip()
 
 
 def _tag(block: str, name: str) -> str | None:

@@ -2,13 +2,12 @@ import re
 
 from tree_sitter import Node
 
-from iron_laws.engine import xfile, xfile_js
+from iron_laws.engine import xfile, xfile_java, xfile_js
 from iron_laws.engine.ast_tools import (
-    CALL_TYPES,
     FUNCTION_TYPES,
+    call_at,
     enclosing_function,
     identifiers_in,
-    iter_calls,
     iter_functions,
     walk,
 )
@@ -27,12 +26,9 @@ class CallParts(tuple):
         return parts
 
 
-def _call_parts(src: SourceFile, node: Node):
+def _call_parts(src: SourceFile, node: Node) -> CallParts | None:
     """호출 노드의 (피호출자 문자열, 인자 노드 목록)을 반환한다. 호출이 아니면 None."""
-    if src.lang is None or node.type not in CALL_TYPES.get(src.lang, set()):
-        return None
-    index = src.memo("call_by_id", lambda: {c.node.id: c for c in iter_calls(src)})
-    call = index.get(node.id)
+    call = call_at(src, node)
     return CallParts(call.callee, call.args, call.node) if call is not None else None
 
 
@@ -188,11 +184,37 @@ def _local_object_methods(src: SourceFile, callee: str, argc: int, at: Node) -> 
     return xfile.resolve_method(src, class_ref, method, argc) if class_ref else []
 
 
+def _explicit_java_static(src: SourceFile, callee: str, argc: int, at: Node) -> list[tuple[SourceFile, object]] | None:
+    qualified = xfile_java.qualified_static_name(src, at)
+    if qualified is not None:
+        if xfile_java.qualified_name_is_bound(xfile.get_index(), src, at, qualified.split(".", 1)[0]):
+            return []
+    elif at.type == "method_invocation" and at.child_by_field_name("object") is None:
+        targets = xfile_java.static_imports(src).get(callee)
+        if not targets:
+            return None
+        local = [(src, fn) for fn in resolve_helper(src, callee, argc) if xfile_java.method_declared_in_enclosing_type(fn.node, at)]
+        if local:
+            return local  # 현재 클래스 메서드가 static import보다 우선한다
+        if len(targets) != 1 or xfile_java.inherited_method_may_bind(xfile.get_index(), src, at, callee):
+            return []
+        qualified = next(iter(targets))
+    else:
+        return None
+    index = xfile.get_index()
+    return [(target, method) for target, method in xfile.resolve_external(src, qualified, argc)
+            if not xfile_java.inherited_method_may_bind(index, target, method.node, method.name)]
+
+
 def resolve_any(src: SourceFile, callee: str, argc: int, at: Node | None = None) -> list[tuple[SourceFile, object]]:
     """호출 대상 함수 후보. 지역 객체의 메서드 호출(`w = mod.Cls(...)`·`Cls w = new Cls(...)` 뒤의 `w.method(...)`)은
     at(호출 노드)이 주어지면 그 대입으로 클래스를 정해 그 클래스의 메서드를 찾는다. Python은 이름의 바인딩을 먼저 본다: import로 묶인 이름이면 import 대상,
     같은 파일 정의면 그 함수, 둘 다 있으면 양쪽을 모두 후보로 둔다(어느 쪽이든 오염을 돌려주면 오염).
     모듈 최상위에서 이름을 다시 대입하면 대상을 정할 수 없어 후보를 내지 않는다. 다른 언어는 같은 파일 함수가 우선이다."""
+    if at is not None and src.lang is Lang.JAVA:
+        explicit = _explicit_java_static(src, callee, argc, at)
+        if explicit is not None:
+            return explicit
     if at is not None and src.lang in (Lang.PYTHON, Lang.JAVA) and "." in callee:
         methods = _local_object_methods(src, callee, argc, at)
         if methods:
@@ -200,6 +222,8 @@ def resolve_any(src: SourceFile, callee: str, argc: int, at: Node | None = None)
     local = [(src, fn) for fn in resolve_helper(src, callee, argc)]
     if src.lang is Lang.JAVA and "." in callee:
         receiver = callee.rsplit(".", 1)[0]
+        if receiver[:1].isupper() and at is not None and xfile_java.static_receiver_is_bound(xfile.get_index(), src, at, receiver):
+            return []
         if receiver[:1].isupper() and receiver not in _java_local_classes(src):
             return xfile.resolve_external(src, callee, argc)  # 다른 클래스의 static 호출은 같은 이름의 이 파일 메서드가 아니다
     head = callee.split(".", 1)[0]

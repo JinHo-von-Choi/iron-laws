@@ -7,12 +7,15 @@ from iron_laws.core.models import Severity, Violation
 from iron_laws.engine.ast_tools import (
     CALL_TYPES,
     Call,
+    call_at,
+    calls_within,
     enclosing_function,
     identifiers_in,
     is_literal,
     iter_calls,
     walk,
 )
+from iron_laws.engine.java_literals import java_file_declared_type, java_file_origins
 from iron_laws.engine.languages import Lang
 from iron_laws.engine.source import SourceFile
 from iron_laws.engine.taint import (
@@ -59,12 +62,25 @@ from iron_laws.rules.sinks import (
     RUST,
     Flow,
     Sink,
+    assess,
 )
 from iron_laws.standards import mois_ref
 
 
+def _java_file_receiver(src: SourceFile, call: Call) -> bool:
+    receiver = call.node.child_by_field_name("object")
+    return receiver is not None and (bool(java_file_origins(src, receiver)) or java_file_declared_type(src, receiver))
+
+
+JAVA_FILE_ACCESS = Sink.of(
+    frozenset({Lang.JAVA}),
+    r"(^|\.)(mkdir|mkdirs|createNewFile|delete|deleteOnExit|renameTo|list|listFiles|exists|isDirectory|isFile|length|lastModified)$",
+    None, receiver=_java_file_receiver,
+)
+
+
 class PathTraversalRule(SinkRule):
-    version = 4
+    version = 6
     rule_id = "IL-502"
     taint_ctx = Ctx.PATH
     name = "경로 조작 및 자원 삽입 (Path Traversal) 탐지"
@@ -86,6 +102,7 @@ class PathTraversalRule(SinkRule):
         Sink.of(JS, r"(^|\.)(readFile|readFileSync|writeFile|writeFileSync|createReadStream|createWriteStream|unlink|unlinkSync|readdir|readdirSync|sendFile|download|rm|rmSync|appendFile|appendFileSync)$|^path\.(join|resolve)$", None),
         Sink.of(JAVA, r"^new(File|FileInputStream|FileOutputStream|FileReader|FileWriter|RandomAccessFile)$", None),
         Sink.of(JAVA, r"(^|\.)(Paths\.get|Path\.of|getResourceAsStream|Files\.\w+)$", None),
+        JAVA_FILE_ACCESS,
         Sink.of(CS, r"^(?:System\.IO\.)?File\.(ReadAll\w+|WriteAll\w+|Open\w*|Delete|Copy|Move|Create\w*|AppendAll\w+|Exists)$", None),
         Sink.of(CS, r"^new(?:System\.IO\.)?(FileStream|StreamReader|StreamWriter)$|^(?:System\.IO\.)?(Path\.Combine|Directory\.\w+)$", None),
         Sink.of(GO, r"^(os\.(Open|OpenFile|ReadFile|WriteFile|Remove|RemoveAll|Create|Mkdir\w*)|ioutil\.\w+|filepath\.Join|http\.ServeFile)$", None),
@@ -116,6 +133,10 @@ class PathTraversalRule(SinkRule):
     def select_args(self, src: SourceFile, call: Call, sink: Sink) -> list[Node]:
         """경로가 인자가 아니라 객체(수신자)에 들어 있는 pathlib 호출은 수신자 식도 본다: `(Path(base) / name).read_text()`"""
         args = super().select_args(src, call, sink)
+        if sink is JAVA_FILE_ACCESS:
+            receiver = call.node.child_by_field_name("object")
+            if receiver is not None:
+                return [receiver, *args] if call.callee.rsplit(".", 1)[-1] == "renameTo" else [receiver]
         if src.lang is Lang.PYTHON and self.RECEIVER_PATH_METHODS.search(call.callee):
             function = call.node.child_by_field_name("function")
             receiver = function.child_by_field_name("object") if function is not None else None
@@ -150,7 +171,8 @@ class PathTraversalRule(SinkRule):
         defs = reaching_definitions(src, scope, name, arg.start_byte)
         if len(defs) != 1 or defs[0].type != "method_invocation":
             return False
-        callee = next((c.callee for c in iter_calls(src) if c.node.id == defs[0].id), "")
+        normalized = call_at(src, defs[0])
+        callee = normalized.callee if normalized is not None else ""
         if not self.NULL_ON_ESCAPE_RE.match(callee) or (callee == "normalize" and "FilenameUtils" not in src.text):
             return False
         for node in walk(scope):
@@ -162,16 +184,19 @@ class PathTraversalRule(SinkRule):
                 return not redefined_between(src, scope, name, node.end_byte, call.node.start_byte)
         return False
 
-    def _normalized_child_file(self, src: SourceFile, call: Call, arg: Node) -> bool:
-        """arg가 `f = new File(기준, n)`의 f이고 n이 null 검사를 거친 FilenameUtils.normalize 결과다"""
-        if src.lang is not Lang.JAVA or arg.type != "identifier":
-            return False
-        scope = enclosing_function(call.node, src.lang)
-        defs = reaching_definitions(src, scope, src.text_of(arg), arg.start_byte) if scope is not None else []
-        if len(defs) != 1 or defs[0].type != "object_creation_expression":
-            return False
-        built = next((c for c in iter_calls(src) if c.node.id == defs[0].id), None)
-        return built is not None and built.callee == "newFile" and len(built.args) == 2 and self._null_checked_normalize(src, built, built.args[1])
+    def _normalized_child_file(self, src: SourceFile, arg: Node) -> bool:
+        """같은 File의 모든 생성 지점에서 기준에 외부 입력 근거가 없고 자식의 정규화 결과를 검사했다."""
+        origins = java_file_origins(src, arg)
+        for origin in origins:
+            built = call_at(src, origin)
+            if built is None or len(built.args) != 2:
+                return False
+            base, child = built.args
+            if assess(src, base, self.include_cli_sources, ctx=self.taint_ctx) is Flow.TAINTED:
+                return False
+            if not self._null_checked_normalize(src, built, child):
+                return False
+        return bool(origins)
 
     def _value_only_object(self, src: SourceFile, call: Call) -> bool:
         """경로 객체로 값만 계산한다: `Path.of(x).isAbsolute()`, 또는 `File f = new File(x)`의 모든 사용이 값 계산 메서드"""
@@ -503,7 +528,7 @@ class PathTraversalRule(SinkRule):
                     operands.append(n)
             first = next((i for i, o in enumerate(operands) if identifiers_in(src, o) & roots), 0)
             return first > 0 and any("/" in src.text_of(o) or "separator" in src.text_of(o) or "sep" in src.text_of(o) for o in operands[:first + 1])
-        call = next((c for c in iter_calls(src) if c.node.id == node.id), None)
+        call = call_at(src, node)
         if call is not None and len(call.args) >= 2 and not (identifiers_in(src, call.args[0]) & roots):
             if call.callee in ("newFile",) and src.lang is Lang.JAVA:
                 return True
@@ -537,10 +562,10 @@ class PathTraversalRule(SinkRule):
         cut = set(re.findall(r"[A-Za-z_]\w*", " ".join(re.findall(r"\.substring\(\s*0\s*,([^()]*)\)", src.text_of(expr)))))
         kept = re.sub(r"\.substring\(\s*0\s*,[^()]*\)", "", src.text_of(expr))
         used = {n for n in identifiers_in(src, expr) if n not in cut or re.search(rf"\b{re.escape(n)}\b", kept)}
-        for builder in iter_calls(src):
+        for builder in calls_within(src, scope):
             if builder.callee not in ("newFile", "Paths.get", "Path.of") or not builder.args or builder.node.end_byte > call.node.start_byte:
                 continue
-            if not (scope.start_byte <= builder.node.start_byte < scope.end_byte) or builder.node.id == call.node.id:
+            if builder.node.id == call.node.id:
                 continue
             if len(builder.args) == 1:
                 forms = {self._path_shape(src, builder.args[0])}
@@ -572,8 +597,24 @@ class PathTraversalRule(SinkRule):
         if key not in cache:
             variable = self._builder_variable(src, call)
             levels = {self._guarded_after(src, call, variable) if variable is not None else None, self._confined(src, call, arg), self._same_path_checked(src, call, arg)}
+            if JAVA_FILE_ACCESS.matches(src, call):
+                levels.add(self._checked_before_java_file_creation(src, arg))
             cache[key] = "strong" if "strong" in levels else ("weak" if "weak" in levels else None)
         return cache[key]
+
+    def _checked_before_java_file_creation(self, src: SourceFile, arg: Node) -> str | None:
+        levels = []
+        for origin in java_file_origins(src, arg):
+            creation = call_at(src, origin)
+            if creation is None or len(creation.args) != 1:
+                return None
+            path = creation.args[0]
+            preceding = self._confined(src, creation, path) if path.type == "identifier" else None
+            equivalent = self._same_path_checked(src, creation, path)
+            if preceding is None and equivalent is None:
+                return None
+            levels.append("strong" if "strong" in (preceding, equivalent) else "weak")
+        return ("weak" if "weak" in levels else "strong") if levels else None
 
     WEAK_PREFIX_REASON = "정규화한 경로를 기준 폴더와 구분자 없이 문자열 접두사로 비교합니다(`/data/app2`도 `/data/app`으로 시작합니다). 경로 단위로 비교하는지 확인이 필요합니다."
 
@@ -584,12 +625,17 @@ class PathTraversalRule(SinkRule):
     def guard_verdict(self, src: SourceFile, call: Call, arg: Node, facts: dict[str, PassFacts]) -> str | None:
         """숫자 형식 검사는 지적하지 않는다. `..`를 막고 경로 앞에 고정 기준 폴더가 붙거나,
         정규화한 경로를 구분자 없이 문자열 접두사로 비교하면 확인 필요로 낮춘다"""
-        if self._null_checked_normalize(src, call, arg):
+        file_access = JAVA_FILE_ACCESS.matches(src, call)
+        built = call_at(src, arg) if arg.type == "object_creation_expression" and file_access else None
+        composite_file = built is not None and len(built.args) == 2
+        if not composite_file and self._null_checked_normalize(src, call, arg):
             return "FilenameUtils.normalize가 `..` 이탈을 null로 막았지만 이 결합은 절대 경로가 기준 폴더를 바꿀 수 있습니다. File(기준, 이름)으로 잇는지 확인이 필요합니다."
         if src.lang is Lang.JAVA and call.callee in ("newFile", "Paths.get", "Path.of") and self._stored_only(src, call):
             return "이 메서드는 경로 객체를 목록에 담기만 합니다. 그 목록의 파일에 접근하는 호출자에서 검사하는지 확인이 필요합니다."
-        if self._confinement(src, call, arg) == "weak":
+        if not file_access and self._confinement(src, call, arg) == "weak":
             return self.WEAK_PREFIX_REASON
+        if file_access and not java_file_origins(src, arg):
+            return "선언 타입은 java.io.File입니다. 실제 객체의 구현과 파일 접근 동작을 확인하십시오."
         if not facts:
             return None
         if all(f.digits for f in facts.values()):
@@ -624,7 +670,7 @@ class PathTraversalRule(SinkRule):
             return True  # 경로 객체로 이름·정규 경로만 계산한다. 실제 접근은 그 값을 쓰는 뒤쪽 싱크가 판정한다
         if call.callee == "newFile" and len(call.args) == 2 and arg is call.args[1] and self._null_checked_normalize(src, call, arg):
             return True  # File(기준, 자식)은 자식이 절대 경로여도 기준 아래로 잇고, normalize가 `..` 이탈을 null로 막았다
-        if self._normalized_child_file(src, call, arg):
+        if self._normalized_child_file(src, arg):
             return True  # 위와 같이 만든 File 객체를 그대로 쓴다
         if self._confinement(src, call, arg) == "strong":
             # 경로를 조립한 변수가 뒤에서 정규화·범위 검사를 받거나(접근하는 싱크가 따로 판정한다),

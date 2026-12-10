@@ -56,18 +56,26 @@ class Scored:
         return out
 
 
-def entry_ranges(text: str, ext: str, pattern: str) -> list[tuple[int, int]]:
-    """이름이 정규식 pattern에 완전히 맞는 함수들의 줄 범위(구문 트리 기준)"""
+def entry_ranges(text: str, ext: str, pattern: str | Iterable[str]) -> list[tuple[int, int]]:
+    """정규식 중 하나에 이름이 완전히 맞는 함수의 줄 범위를 반환한다."""
+    if isinstance(pattern, str):
+        return entry_range_matches(text, ext, (pattern,))[pattern]
+    return sorted({span for matches in entry_range_matches(text, ext, pattern).values() for span in matches})
+
+
+def entry_range_matches(text: str, ext: str, patterns: Iterable[str]) -> dict[str, list[tuple[int, int]]]:
     from iron_laws.engine.ast_tools import iter_functions
     from iron_laws.engine.source import SourceFile
 
     src = SourceFile(Path("case" + ext), text)
-    matcher = re.compile(pattern)
-    return [
-        (fn.node.start_point[0] + 1, fn.node.end_point[0] + 1)
-        for fn in iter_functions(src)
-        if matcher.fullmatch(fn.name.rsplit("::", 1)[-1].rsplit(".", 1)[-1])
-    ]
+    found: dict[str, list[tuple[int, int]]] = {pattern: [] for pattern in patterns}
+    matchers = [(re.compile(pattern), spans) for pattern, spans in found.items()]
+    for fn in iter_functions(src):
+        name = fn.name.rsplit("::", 1)[-1].rsplit(".", 1)[-1]
+        for matcher, spans in matchers:
+            if matcher.fullmatch(name):
+                spans.append((fn.node.start_point[0] + 1, fn.node.end_point[0] + 1))
+    return found
 
 
 def entry_range(text: str, ext: str, name: str) -> tuple[int, int] | None:

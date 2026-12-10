@@ -22,7 +22,7 @@ from iron_laws.reporters.coverage import (
     summarize,
 )
 from iron_laws.reporters.support import build_support_matrix, render_support_matrix
-from iron_laws.rules.catalog import ALL_RULES, get_active_rules
+from iron_laws.rules.catalog import all_rule_classes, get_active_rules
 
 
 @app.command("rules")
@@ -43,14 +43,15 @@ def rules_command() -> None:
     )
     console.print()
 
-    table = Table(title=f"[내장 규칙 {len(ALL_RULES)}개]", expand=True)
+    rules = all_rule_classes()
+    table = Table(title=f"[내장 규칙 {len(rules)}개]", expand=True)
     table.add_column("규칙 ID", style="bold cyan", width=9)
     table.add_column("철칙", width=7)
     table.add_column("규칙 명칭", style="bold white")
     table.add_column("심각도", justify="center", width=9)
     table.add_column("근거")
 
-    for rule_cls in ALL_RULES:
+    for rule_cls in rules:
         instance = rule_cls()
         std = instance.gov_standard
         basis = f"행안부 2021 {std.clause_id}" if std else BASIS_NONE

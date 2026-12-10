@@ -5,12 +5,13 @@
 """
 
 import re
+from bisect import bisect_left
 from collections.abc import Iterator
 from dataclasses import dataclass
 
 from tree_sitter import Node
 
-from iron_laws.engine.languages import C_FAMILY, JS_FAMILY, Lang
+from iron_laws.engine.languages import C_FAMILY, JS_FAMILY, Lang, query_nodes
 from iron_laws.engine.python_bindings import canonical_callee
 from iron_laws.engine.source import SourceFile
 
@@ -53,6 +54,7 @@ CALL_TYPES: dict[Lang, set[str]] = {
 }
 for _lang in JS_FAMILY:
     CALL_TYPES[_lang] = {"call_expression", "new_expression"}
+_JAVA_CALL_TYPES = tuple(sorted(CALL_TYPES[Lang.JAVA]))
 
 HANDLER_TYPES = {"except_clause", "catch_clause"}
 THROW_TYPES = {"raise_statement", "throw_statement", "throw_expression"}
@@ -242,22 +244,48 @@ def function_parts(src: SourceFile, node: Node) -> tuple[Node | None, Node | Non
     return params, body
 
 
-def iter_calls(src: SourceFile) -> Iterator[Call]:
+def _calls(src: SourceFile) -> list[Call]:
+    state = src.batch_state if src.lang is Lang.JAVA else None
+    if state is not None and state.no_java_calls:
+        return []
     if src.root is None or src.lang is None:
-        return iter(())
-    return iter(src.memo("calls", lambda: _collect_calls(src)))
+        return []
+    calls = src.memo("calls", lambda: _collect_calls(src))
+    if state is not None and not calls:
+        state.no_java_calls = True
+    return calls
+
+
+def iter_calls(src: SourceFile) -> Iterator[Call]:
+    return iter(_calls(src))
+
+
+def calls_within(src: SourceFile, scope: Node) -> list[Call]:
+    """노드의 소스 범위에서 시작하는 호출을 순서대로 반환한다. 중첩 함수의 호출도 포함한다."""
+    calls = _calls(src)
+    start = bisect_left(calls, scope.start_byte, key=lambda call: call.node.start_byte)
+    stop = bisect_left(calls, scope.end_byte, lo=start, key=lambda call: call.node.start_byte)
+    return calls[start:stop]
+
+
+def call_at(src: SourceFile, node: Node) -> Call | None:
+    if src.lang is None or node.type not in CALL_TYPES.get(src.lang, ()):
+        return None
+    index = src.memo("call_by_id", lambda: {call.node.id: call for call in iter_calls(src)})
+    return index.get(node.id)
 
 
 def _collect_calls(src: SourceFile) -> list[Call]:
     types = CALL_TYPES.get(src.lang, set()) if src.lang else set()
     canonical = canonical_callee if src.lang is Lang.PYTHON else None
+    selected = query_nodes(src.root, Lang.JAVA, _JAVA_CALL_TYPES) if src.lang is Lang.JAVA and src.root is not None else None
+    nodes = selected if selected is not None else (node for node in src.nodes if node.type in types)
     calls = []
-    for node in src.nodes:
-        if node.type in types:
-            callee = re.sub(r"\s+", "", _callee_text(src, node))
-            if canonical is not None:
-                callee = canonical(src, callee, node.start_point[0] + 1)
-            calls.append(Call(node, callee, _args_of(node)))
+    for node in nodes:
+        callee = re.sub(r"\s+", "", _callee_text(src, node))
+        if canonical is not None:
+            callee = canonical(src, callee, node.start_point[0] + 1)
+        calls.append(Call(node, callee, _args_of(node)))
     return calls
 
 

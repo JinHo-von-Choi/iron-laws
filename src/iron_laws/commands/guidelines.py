@@ -10,7 +10,7 @@ from iron_laws.commands.common import err, guidelines_app
 from iron_laws.core.guidelines import check_guidelines, export_guidelines, render_check
 from iron_laws.core.models import Severity
 from iron_laws.core.support_matrix import LANG_ORDER
-from iron_laws.rules.catalog import ALL_RULES
+from iron_laws.rules.catalog import all_rule_classes
 
 LANGUAGE_NAMES = {lang.value for lang in LANG_ORDER}
 
@@ -66,7 +66,7 @@ def guidelines_export_command(
     """
     threshold, languages = _options(fail_on, lang)
     floor, _ = _options(min_severity, None)
-    _write(export_guidelines([cls() for cls in ALL_RULES], threshold, languages, floor, _stage(stage)), output)
+    _write(export_guidelines([cls() for cls in all_rule_classes()], threshold, languages, floor, _stage(stage)), output)
 
 
 @guidelines_app.command("check")
@@ -92,7 +92,7 @@ def guidelines_check_command(
     except (OSError, UnicodeDecodeError) as e:
         err.print(f"[bold red]지침 파일을 읽지 못했습니다: {escape(str(e))}[/bold red]")
         raise typer.Exit(2) from e
-    result = check_guidelines(text, [cls() for cls in ALL_RULES], threshold, languages, _stage(stage))
+    result = check_guidelines(text, [cls() for cls in all_rule_classes()], threshold, languages, _stage(stage))
     _write(json.dumps(result, ensure_ascii=False, indent=2) + "\n" if fmt == "json" else render_check(result), output)
     if fail_on_unenforced and result["counts"]["none"]:
         raise typer.Exit(1)

@@ -18,9 +18,13 @@ from pathlib import Path
 
 from iron_laws.engine.languages import EXTENSION_TO_LANG
 from iron_laws.engine.source import detect_kind
+from iron_laws.reporters.coverage import rule_item_ids
+from iron_laws.rules.catalog import all_rule_classes
 
 ROOT = Path(__file__).resolve().parent.parent
 TARGET = ROOT / "src" / "iron_laws" / "standards" / "data" / "support_fixtures.json"
+RULE_MODULES = TARGET.with_name("rule_modules.json")
+MOIS_MAPPING = TARGET.with_name("mois_rule_mapping.json")
 CASE_SOURCES = [
     ("tests.test_self_audit_support_cases", "CASES"),
     ("tests.test_rule_cases", "CASES"),
@@ -62,15 +66,22 @@ def build() -> dict[str, dict[str, dict[str, int]]]:
 
 
 def main() -> int:
-    rendered = json.dumps(build(), ensure_ascii=False, indent=1, sort_keys=True) + "\n"
+    rules = all_rule_classes()
+    mapping = {cls.rule_id: ids for cls in rules if (ids := rule_item_ids(cls()))}
+    rendered = {
+        TARGET: json.dumps(build(), ensure_ascii=False, indent=1, sort_keys=True) + "\n",
+        RULE_MODULES: json.dumps({cls.rule_id: [cls.__module__, cls.__name__] for cls in rules}, indent=1) + "\n",
+        MOIS_MAPPING: json.dumps(mapping, indent=1, sort_keys=True) + "\n",
+    }
     if "--check" in sys.argv:
-        current = TARGET.read_text(encoding="utf-8") if TARGET.exists() else ""
-        if current != rendered:
-            print("support_fixtures.json이 최신이 아닙니다. `uv run python benchmarks/build_support_manifest.py`로 갱신하십시오.")
+        stale = [target.name for target, content in rendered.items() if not target.is_file() or target.read_text(encoding="utf-8") != content]
+        if stale:
+            print(f"{', '.join(stale)}를 갱신하려면 `uv run python benchmarks/build_support_manifest.py`를 실행하십시오.")
             return 1
         return 0
-    TARGET.write_text(rendered, encoding="utf-8")
-    print(f"갱신: {TARGET}")
+    for target, content in rendered.items():
+        target.write_text(content, encoding="utf-8")
+        print(f"갱신: {target.relative_to(ROOT)}")
     return 0
 
 

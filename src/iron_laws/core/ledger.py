@@ -163,7 +163,7 @@ def _classify(
     """한 관심 지점의 상태. 지적은 규칙이 실제로 낸 확정 지적(finding_id)에서만 가져온다.
     장부가 흐름을 따로 평가해 지적이 있다고 추정하지 않는다: 지적 없이 '근거 충족'이 되려면 닫힌 값이거나 규칙이 인정한 안전 조건이 있어야 한다."""
     rule = ctx.rules[family]
-    sink = next((s for s in rule.sinks if src.lang in s.langs and s.callee.search(call.callee)), None)
+    sink = next((s for s in rule.sinks if s.matches(src, call)), None)
     if sink is None:
         return _Verdict(PointState.UNSUPPORTED.value, f"{call.callee}() 호출은 이 계열의 관심 지점으로 보이지만 규칙에 모델이 없다")
     index = xfile.get_index()
@@ -320,10 +320,10 @@ def _collect_points(inputs: LedgerInputs, ctx: _Context) -> tuple[list[LedgerFil
             for family, rule in ctx.rules.items():  # iron-laws: ignore[PERF-102] ctx.rules는 결함 계열 표(계열당 규칙 하나)라 크기가 고정이다
                 if family not in contract.families:
                     continue
-                modeled = any(src.lang in s.langs and s.callee.search(call.callee) for s in rule.sinks)
+                modeled = any(s.matches(src, call) for s in rule.sinks)
                 if not modeled and not BROAD_PATTERNS[family].search(call.callee):
                     continue
-                if resolve_any(src, call.callee, len(call.args)) and not ctx.is_spec_sink(family, call.callee):
+                if not ctx.is_spec_sink(family, call.callee) and resolve_any(src, call.callee, len(call.args), at=call.node if src.lang is Lang.JAVA else None):
                     continue  # 프로젝트가 정의한 함수의 호출은 라이브러리 관심 지점이 아니다. 그 함수 안의 호출이 지점으로 잡힌다. 사용자가 명세로 선언한 싱크는 예외다
                 if family == "path" and not modeled and call.callee.rsplit(".", 1)[-1] in ("get", "values", "items"):
                     continue

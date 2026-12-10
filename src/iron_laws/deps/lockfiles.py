@@ -46,6 +46,7 @@ class LockInfo:
     packages: list[Package]
     capabilities: dict[str, bool]  # versions / direct_transitive / graph
     notes: list[str] = field(default_factory=list)
+    maven_project: tuple[str, str] | None = None
 
 
 def _mark_parents(packages: dict[str, Package], edges: dict[str, set[str]]) -> None:

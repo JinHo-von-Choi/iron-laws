@@ -9,7 +9,9 @@
 """
 
 import json
+import os
 import random
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from statistics import median
@@ -35,82 +37,182 @@ class PilotStore:
         if not self.path.is_file():
             return []
         rows = []
+        projects_by_pr: dict[str, set[str]] = {}
         for number, line in enumerate(self.path.read_text(encoding="utf-8").splitlines(), start=1):
             if not line.strip():
                 continue
             try:
-                rows.append(validate_record(json.loads(line), number))
+                row = validate_record(json.loads(line), number)
             except json.JSONDecodeError as e:
                 raise ConfigError(f"파일럿 기록 {number}번째 줄을 읽을 수 없습니다: {e}") from e
+            if row["kind"] == "assign":
+                projects_by_pr.setdefault(row["pr"], set()).add(row.get("project", ""))
+            elif "pr" in row and "project" not in row:
+                prior = projects_by_pr.get(row["pr"], ())
+                if len(prior) == 1:
+                    row["project"] = next(iter(prior))
+            rows.append(row)
         return rows
 
     def append(self, record: dict[str, Any]) -> None:
+        with self._write_lock():
+            self._append_locked(record)
+
+    @contextmanager
+    def _write_lock(self):
+        path = self.path.resolve()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        lock_path = path.with_name(path.name + ".lock")
+        with lock_path.open("a+b") as lock:
+            if os.name == "nt":
+                import msvcrt
+
+                lock.seek(0)
+                msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+            yield
+
+    def _append_locked(self, record: dict[str, Any]) -> None:
         validate_record(record, 1)
         with self.path.open("a", encoding="utf-8") as fh:
             fh.write(json.dumps(record, ensure_ascii=False, sort_keys=True) + "\n")
 
-    def records_rewrite_last(self, record: dict[str, Any]) -> None:
-        """방금 덧붙인 마지막 줄에 필드를 더해 다시 쓴다(기록을 지우지 않고 마지막 줄만 같은 사건의 완결본으로 바꾼다)."""
-        validate_record(record, 1)
-        lines = self.path.read_text(encoding="utf-8").splitlines()
-        lines[-1] = json.dumps(record, ensure_ascii=False, sort_keys=True)
-        self.path.write_text("\n".join(lines) + "\n", encoding="utf-8")
-
-    def assignment_of(self, pr: str) -> dict[str, Any] | None:
-        return next((r for r in self.records() if r["kind"] == "assign" and r["pr"] == pr), None)
+    def assignment_of(self, pr: str, *, project: str | None = None) -> dict[str, Any] | None:
+        records = self.records()
+        key = _resolve_pr(records, pr, project)
+        return next((r for r in records if r["kind"] == "assign" and _pr_key(r) == key), None)
 
 
-def assign(store: PilotStore, team: str, pr: str, stratum: str, seed: int, reviewer: str = "") -> dict[str, Any]:
+def _pr_key(row: dict) -> tuple[str, str]:
+    return row.get("project", ""), row.get("pr", "")
+
+
+def _resolve_pr(records: list[dict], pr: str, project: str | None) -> tuple[str, str]:
+    if project is not None:
+        return project, pr
+    projects = {row.get("project", "") for row in records if row.get("pr") == pr}
+    if len(projects) > 1:
+        raise ConfigError(f"여러 프로젝트에 같은 PR이 있습니다. --project로 프로젝트를 지정하십시오: {pr}")
+    return next(iter(projects), ""), pr
+
+
+def assign(store: PilotStore, team: str, pr: str, stratum: str, seed: int, reviewer: str = "", *, project: str = "") -> dict[str, Any]:
     """PR 하나를 한 번만 조건에 배정한다. 같은 (팀, 난도층) 안에서 두 PR마다 한 번씩 baseline·bundle이 나오고 그 순서만 무작위다."""
-    if store.assignment_of(pr) is not None:
-        raise ConfigError(f"이미 배정된 PR입니다(같은 PR을 두 조건에 노출하지 않습니다): {pr}")
-    previous = [r for r in store.records() if r["kind"] == "assign" and r["team"] == team and r["stratum"] == stratum]
-    block_index, offset = divmod(len(previous), 2)
-    order = list(ARMS)
-    random.Random(f"{seed}|{team}|{stratum}|{block_index}").shuffle(order)
-    record = {"kind": "assign", "team": team, "pr": pr, "stratum": stratum, "arm": order[offset], "block": block_index, "reviewer": reviewer, "seed": seed}
-    store.append(record)
-    return record
+    with store._write_lock():
+        records = store.records()
+        if any(row["kind"] == "assign" and _pr_key(row) == (project, pr) for row in records):
+            raise ConfigError(f"이미 배정된 PR입니다(같은 PR을 두 조건에 노출하지 않습니다): {pr}")
+        previous = [r for r in records if r["kind"] == "assign" and r["team"] == team and r["stratum"] == stratum]
+        block_index, offset = divmod(len(previous), 2)
+        order = list(ARMS)
+        random.Random(f"{seed}|{team}|{stratum}|{block_index}").shuffle(order)
+        record = {"kind": "assign", "team": team, "pr": pr, "stratum": stratum, "arm": order[offset], "block": block_index, "reviewer": reviewer, "seed": seed}
+        if project:
+            record["project"] = project
+        store._append_locked(record)
+        return record
 
 
-def record_review(store: PilotStore, pr: str, minutes: float, setup_minutes: float = 0.0, overhead_minutes: float = 0.0, outcome: str = "", risk_accepted: bool = False) -> dict[str, Any]:
-    assignment = store.assignment_of(pr)
-    if assignment is None:
-        raise ConfigError(f"배정되지 않은 PR입니다. 먼저 `pilot assign`으로 조건을 배정하십시오: {pr}")
-    if any(r["kind"] == "review" and r["pr"] == pr for r in store.records()):
-        raise ConfigError(f"이미 검토 결과가 기록된 PR입니다: {pr}")
-    if minutes < 0 or setup_minutes < 0 or overhead_minutes < 0:
-        raise ConfigError("시간은 0 이상이어야 합니다")
-    record = {"kind": "review", "pr": pr, "team": assignment["team"], "arm": assignment["arm"], "stratum": assignment["stratum"], "minutes": minutes, "setup_minutes": setup_minutes, "overhead_minutes": overhead_minutes, "outcome": outcome, "risk_accepted": risk_accepted}
-    store.append(record)
-    return record
+def record_bundle_execution(store: PilotStore, pr: str, candidate_commit: str, bundle: dict, *, project: str | None = None) -> None:
+    from iron_laws.core.review_bundle import bundle_digest
+
+    digest = bundle_digest(bundle)
+    with store._write_lock():
+        _record_bundle_locked(store, pr, candidate_commit, bundle, digest, project)
 
 
-def flag_risk(store: PilotStore, pr: str, kind: str, note: str = "", status: str = "confirmed") -> dict[str, Any]:
+def _record_bundle_locked(store: PilotStore, pr: str, candidate_commit: str, bundle: dict, digest: str, project: str | None) -> None:
+    rows = store.records()
+    key = _resolve_pr(rows, pr, project)
+    if not any(row["kind"] == "assign" and _pr_key(row) == key and row["arm"] == "bundle" for row in rows):
+        raise ConfigError("검토 묶음 조건에 배정된 PR에서만 묶음을 연결할 수 있습니다")
+    common = {"pr": pr, "project": key[0], "candidate_commit": candidate_commit}
+    issued = next((row for row in reversed(rows) if row["kind"] == "bundle_issued" and _pr_key(row) == key), None)
+    if "replay" not in bundle:
+        if any(row["kind"] == "bundle_issued" and row["bundle_digest"] == digest and _pr_key(row) != key for row in rows):
+            raise ConfigError("이미 다른 PR에 연결한 검토 묶음입니다")
+        if issued is not None and issued["candidate_commit"] == candidate_commit and issued["bundle_digest"] == digest:
+            return
+        store._append_locked({"kind": "bundle_issued", **common, "bundle_digest": digest})
+        return
+    replay = bundle["replay"]
+    if issued is None or issued["candidate_commit"] != candidate_commit or issued["bundle_digest"] != replay["reference_digest"]:
+        raise ConfigError("이 PR과 후보 커밋에 배포한 원본 검토 묶음이 필요합니다")
+    store._append_locked({"kind": "bundle_replayed", **common, "replay": {**replay, "replayed_digest": digest}})
+
+
+def record_review(store: PilotStore, pr: str, minutes: float, setup_minutes: float = 0.0, overhead_minutes: float = 0.0, outcome: str = "", risk_accepted: bool = False, *, replay_verified: bool | None = None, bundle: dict | None = None, replayed_bundle: dict | None = None, project: str | None = None) -> dict[str, Any]:
+    with store._write_lock():
+        records = store.records()
+        key = _resolve_pr(records, pr, project)
+        assignment = next((row for row in records if row["kind"] == "assign" and _pr_key(row) == key), None)
+        if assignment is None:
+            raise ConfigError(f"배정되지 않은 PR입니다. 먼저 `pilot assign`으로 조건을 배정하십시오: {pr}")
+        if any(r["kind"] == "review" and _pr_key(r) == key for r in records):
+            raise ConfigError(f"이미 검토 결과가 기록된 PR입니다: {pr}")
+        if minutes < 0 or setup_minutes < 0 or overhead_minutes < 0:
+            raise ConfigError("시간은 0 이상이어야 합니다")
+        record = {"kind": "review", "pr": pr, "project": key[0], "team": assignment["team"], "arm": assignment["arm"], "stratum": assignment["stratum"], "minutes": minutes, "setup_minutes": setup_minutes, "overhead_minutes": overhead_minutes, "outcome": outcome, "risk_accepted": risk_accepted}
+        if replay_verified is not None or bundle is not None or replayed_bundle is not None:
+            if assignment["arm"] != "bundle":
+                raise ConfigError("검토 묶음 조건에 배정된 PR에서만 재현 결과를 기록할 수 있습니다")
+            if bundle is None and replayed_bundle is None:
+                record["replay_verified"] = replay_verified
+            else:
+                if bundle is None or replayed_bundle is None:
+                    raise ConfigError("원본 검토 묶음과 재생 결과를 함께 지정하십시오")
+                from iron_laws.core.review_bundle import bundle_digest, compare_review_bundle
+
+                try:
+                    replay = compare_review_bundle(replayed_bundle, bundle)
+                    replayed_digest = bundle_digest(replayed_bundle)
+                except (TypeError, ValueError) as error:
+                    raise ConfigError("검토 묶음과 재생 결과의 형식이 올바르지 않습니다") from error
+                if replayed_bundle.get("replay") != replay or (replay_verified is not None and replay_verified != replay["reproduced"]):
+                    raise ConfigError("기록한 재생 결과가 두 검토 묶음의 비교와 일치하지 않습니다")
+                if any(_pr_key(row) != key and (row.get("replay") or {}).get("reference_digest") == replay["reference_digest"] for row in records):
+                    raise ConfigError("이미 다른 PR에 연결한 검토 묶음입니다")
+                record["replay"] = {**replay, "replayed_digest": replayed_digest}
+        store._append_locked(record)
+        return record
+
+
+def flag_risk(store: PilotStore, pr: str, kind: str, note: str = "", status: str = "confirmed", *, project: str | None = None) -> dict[str, Any]:
     """위험 사건 기록. misaccept·dangerous_inheritance는 확인된 오승인이고, legitimate_exception은 정당한 예외 승인이라 오승인으로 세지 않는다.
     status가 investigating이면 조사 중인 사건이라 성과 판정에 넣지 않고 별도 상태로 남긴다."""
     if kind not in RISK_KINDS:
         raise ConfigError(f"kind는 {', '.join(RISK_KINDS)} 중 하나여야 합니다")
     if status not in RISK_STATUS:
         raise ConfigError(f"status는 {', '.join(RISK_STATUS)} 중 하나여야 합니다")
-    assignment = store.assignment_of(pr)
-    record = {"kind": "risk", "pr": pr, "risk": kind, "status": status, "note": note[:200], "arm": assignment["arm"] if assignment else "", "team": assignment["team"] if assignment else ""}
-    store.append(record)
-    return record
+    with store._write_lock():
+        rows = store.records()
+        key = _resolve_pr(rows, pr, project)
+        assignment = next((r for r in rows if r["kind"] == "assign" and _pr_key(r) == key), {})
+        record = {"kind": "risk", "pr": pr, "project": key[0], "risk": kind, "status": status, "note": note[:200],
+                  "arm": assignment.get("arm", ""), "team": assignment.get("team", "")}
+        store._append_locked(record)
+        return record
 
 
-def close_risk(store: PilotStore, pr: str, kind: str, confirmed: bool, note: str = "") -> dict[str, Any]:
+def close_risk(store: PilotStore, pr: str, kind: str, confirmed: bool, note: str = "", *, project: str | None = None) -> dict[str, Any]:
     """조사 중이던 사건을 확인(오승인 확정) 또는 기각(정당한 예외로 분류)한다. 기록은 지우지 않고 새 기록으로 덧붙인다."""
-    records = [r for r in store.records() if r["kind"] == "risk" and r["pr"] == pr]
-    opened = sum(1 for r in records if r["risk"] == kind and r.get("status") == "investigating")
-    closed = sum(1 for r in records if r.get("closes") == kind)
-    if opened <= closed:
-        raise ConfigError(f"조사 중인 사건이 없습니다: {pr} ({kind})")
-    resolved_kind = kind if confirmed else "legitimate_exception"
-    record = flag_risk(store, pr, resolved_kind, note or ("조사 종료: 확인" if confirmed else "조사 종료: 정당한 예외"), "confirmed")
-    record["closes"] = kind
-    store.records_rewrite_last(record)
-    return record
+    with store._write_lock():
+        rows = store.records()
+        key = _resolve_pr(rows, pr, project)
+        risks = [r for r in rows if r["kind"] == "risk" and _pr_key(r) == key]
+        opened = sum(1 for r in risks if r["risk"] == kind and r.get("status") == "investigating")
+        closed = sum(1 for r in risks if r.get("closes") == kind)
+        if opened <= closed:
+            raise ConfigError(f"조사 중인 사건이 없습니다: {pr} ({kind})")
+        assignment = next((r for r in rows if r["kind"] == "assign" and _pr_key(r) == key), {})
+        record = {"kind": "risk", "pr": pr, "project": key[0], "risk": kind if confirmed else "legitimate_exception", "status": "confirmed",
+                  "note": (note or ("조사 종료: 확인" if confirmed else "조사 종료: 정당한 예외"))[:200], "closes": kind,
+                  "arm": assignment.get("arm", ""), "team": assignment.get("team", "")}
+        store._append_locked(record)
+        return record
 
 
 def record_dropout(store: PilotStore, team: str, reason: str) -> dict[str, Any]:
@@ -136,31 +238,33 @@ def _stats(values: list[float]) -> dict[str, Any]:
 def _risk_view(rows: list[dict[str, Any]], reviews: list[dict[str, Any]]) -> dict[str, Any]:
     """위험 flag와 검토 기록을 한 집계에 넣는다. 확인된 오승인 / 조사 중 / 정당한 예외를 구분하고, PR당 한 번만 센다."""
     risks = [r for r in rows if r["kind"] == "risk"]
-    closes: dict[tuple[str, str], int] = {}
+    closes: dict[tuple[str, str, str], int] = {}
     for r in risks:
         if r.get("closes"):
-            closes[(r["pr"], r["closes"])] = closes.get((r["pr"], r["closes"]), 0) + 1
-    opened: dict[tuple[str, str], int] = {}
-    confirmed: dict[str, set[str]] = {arm: set() for arm in ARMS}
-    investigating: dict[str, set[str]] = {arm: set() for arm in ARMS}
-    exceptions: dict[str, set[str]] = {arm: set() for arm in ARMS}
+            key = (*_pr_key(r), r["closes"])
+            closes[key] = closes.get(key, 0) + 1
+    opened: dict[tuple[str, str, str], int] = {}
+    confirmed: dict[str, set[tuple[str, str]]] = {arm: set() for arm in ARMS}
+    investigating: dict[str, set[tuple[str, str]]] = {arm: set() for arm in ARMS}
+    exceptions: dict[str, set[tuple[str, str]]] = {arm: set() for arm in ARMS}
     for r in risks:
         arm = r.get("arm") or ""
         if arm not in ARMS:
             continue
         status = r.get("status", "confirmed")
+        pr = _pr_key(r)
         if r["risk"] == "legitimate_exception":
-            exceptions[arm].add(r["pr"])
+            exceptions[arm].add(pr)
         elif status == "investigating":
-            key = (r["pr"], r["risk"])
+            key = (*pr, r["risk"])
             opened[key] = opened.get(key, 0) + 1
             if opened[key] > closes.get(key, 0):
-                investigating[arm].add(r["pr"])
+                investigating[arm].add(pr)
         elif r["risk"] in BLOCKING_RISKS:
-            confirmed[arm].add(r["pr"])
+            confirmed[arm].add(pr)
     for r in reviews:  # 검토 기록의 결과 메모도 같은 집계에 넣는다
         if r.get("outcome") in BLOCKING_RISKS and r["arm"] in ARMS:
-            confirmed[r["arm"]].add(r["pr"])
+            confirmed[r["arm"]].add(_pr_key(r))
     return {"confirmed": confirmed, "investigating": investigating, "exceptions": exceptions}
 
 
@@ -221,6 +325,7 @@ def summarize(store: PilotStore) -> dict[str, Any]:
         "arms": arms,
         "comparison": comparison,
         "checks": checks,
+        "product_evidence": _product_evidence(assigns, reviews, _verified_replays(rows), comparison, automation),
         "sample": {"sufficient": sufficient, "reasons": reasons, "reviews": len(reviews), "targets": SAMPLE},
         "dropouts": len(dropouts),
         "automation": automation,
@@ -233,6 +338,41 @@ def summarize(store: PilotStore) -> dict[str, Any]:
             "작은 표본의 오류 0건은 일반 오류율 0을 뜻하지 않습니다.",
         ],
     }
+
+
+def _verified_replays(rows: list[dict]) -> dict[tuple[str, str], dict]:
+    issued, replayed, reviewed = {}, {}, {}
+    for row in rows:
+        key = _pr_key(row)
+        if row["kind"] == "bundle_issued":
+            issued[key] = row
+            replayed.pop(key, None)
+        elif row["kind"] == "bundle_replayed":
+            original = issued.get(key)
+            if original and original["candidate_commit"] == row["candidate_commit"] and original["bundle_digest"] == row["replay"]["reference_digest"]:
+                replayed[key] = row["replay"]
+        elif row["kind"] == "review" and (actual := replayed.get(key)) is not None:
+            if row.get("replay", actual) == actual:
+                reviewed[key] = actual
+    return reviewed
+
+
+def _product_evidence(assignments: list[dict], reviews: list[dict], actual_replays: dict[tuple[str, str], dict], comparison: dict, automation: str) -> dict:
+    reviewed = {_pr_key(review) for review in reviews}
+    teams = {review["team"] for review in reviews}
+    projects = {row["project"] for row in assignments if _pr_key(row) in reviewed and row.get("project")}
+    bundle = [review for review in reviews if review["arm"] == "bundle"]
+    comparisons = {key: actual_replays[key] for key in map(_pr_key, bundle) if key in actual_replays}
+    attempted = len(comparisons)
+    replayed = sum(replay["reproduced"] for replay in comparisons.values())
+    reduction = comparison["review_only"]["median_reduction"]
+    sufficient = len(teams) >= 2 and len(projects) >= 3 and len(reviewed) >= 30 and bool(bundle) and attempted == len(bundle) and reduction is not None
+    replay_rate = replayed / len(bundle) if bundle else None
+    status = "insufficient"
+    if sufficient:
+        status = "targets_met" if reduction >= 0.25 and replay_rate >= 0.90 and automation == "allowed" else "targets_not_met"
+    return {"status": status, "teams": len(teams), "projects": len(projects), "reviews": len(reviewed), "review_median_reduction": reduction,
+            "replay": {"verified": replayed, "attempted": attempted, "eligible": len(bundle), "rate": replay_rate}}
 
 
 def _sample_shortfalls(teams: list[str], per_team: dict[str, dict[str, int]], reviews: list[dict[str, Any]]) -> list[str]:

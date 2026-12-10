@@ -5,7 +5,11 @@
 """
 
 import importlib
+import json
+import logging
 import pkgutil
+from functools import cache
+from importlib.resources import files
 
 from iron_laws.core.config import ConfigError, IronLawsConfig
 from iron_laws.core.custom_spec import ScanFn, apply_custom_spec
@@ -38,7 +42,8 @@ def _family_of(module_name: str) -> str:
     return best or module_name
 
 
-def _discover_rule_classes() -> list[type[BaseRule]]:
+@cache
+def all_rule_classes() -> list[type[BaseRule]]:
     """rules 패키지의 모든 규칙 클래스를 찾는다. 등록 목록을 따로 쓰지 않으므로 빠뜨릴 수 없다."""
     package = importlib.import_module("iron_laws.rules")
     found: dict[str, type[BaseRule]] = {}
@@ -66,7 +71,37 @@ def _discover_rule_classes() -> list[type[BaseRule]]:
     return [obj for _key, obj in ordered]
 
 
-ALL_RULES: list[type[BaseRule]] = _discover_rule_classes()
+def __getattr__(name: str):
+    if name == "ALL_RULES":
+        return all_rule_classes()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+@cache
+def _indexed_rules() -> dict[str, tuple[str, str]]:
+    return json.loads(files("iron_laws.standards").joinpath("data", "rule_modules.json").read_text(encoding="utf-8"))
+
+
+def _selected_rule_classes(enabled: list[str] | None, disabled: list[str] | None) -> list[type[BaseRule]] | None:
+    if not enabled:
+        return None
+    try:
+        indexed = _indexed_rules()
+        if not isinstance(indexed, dict) or any(rule not in indexed for rule in (*enabled, *(disabled or ()))):
+            return None
+        wanted = set(enabled) - set(disabled or ())
+        selected = []
+        for rule, entry in indexed.items():
+            if rule in wanted:
+                module, name = entry
+                cls = getattr(importlib.import_module(module), name)
+                if not isinstance(cls, type) or not issubclass(cls, BaseRule) or cls.rule_id != rule:
+                    return None
+                selected.append(cls)
+        return selected
+    except (OSError, ImportError, AttributeError, TypeError, ValueError) as error:
+        logging.getLogger(__name__).debug("규칙 모듈 색인을 읽지 못해 전체 규칙을 확인합니다: %s", type(error).__name__)
+        return None
 
 
 def get_active_rules(
@@ -76,13 +111,15 @@ def get_active_rules(
     scan: ScanFn | None = None,
 ) -> list[BaseRule]:
     """설정에 따라 활성화된 규칙 인스턴스 리스트 생성"""
-    instances = [cls() for cls in ALL_RULES]
+    selected = _selected_rule_classes(enabled, disabled)
+    instances = [cls() for cls in (all_rule_classes() if selected is None else selected)]
     if config is not None:
         for rule in instances:
             rule.configure(config)
 
     known = {r.rule_id for r in instances} | {r.name for r in instances}
-    unknown = sorted({*(enabled or []), *(disabled or [])} - known)
+    requested = {*(enabled or []), *(disabled or [])}
+    unknown = sorted(requested - known) if selected is None else []
     if unknown:
         raise ConfigError(
             f"등록되지 않은 규칙입니다: {', '.join(unknown)} (규칙 목록은 `iron-laws rules`로 확인하세요)"

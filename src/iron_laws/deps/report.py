@@ -155,11 +155,25 @@ def to_json(data: dict[str, Any]) -> str:
     return json.dumps(data, ensure_ascii=False, indent=2)
 
 
-def attach_reachability(data: dict[str, Any], sources) -> None:
+def attach_reachability(data: dict[str, Any], sources, inventories: list[LockInfo]) -> None:
     """권고마다 도달성(reachable / no_evidence / undetermined)을 붙인다."""
-    from iron_laws.deps.reach import reachability
+    from iron_laws.deps.reach import Reach, java_call_index, maven_sources, reachability
 
-    for f in all_findings(data):
-        for adv in f["advisories"]:
-            reach = reachability(sources, f["ecosystem"], f["package"], adv.get("symbols") or [])
-            adv["reachability"] = {"status": reach.status, "reason": reach.reason, "locations": reach.locations}
+    for lock, inventory in zip(data["locks"], inventories, strict=True):
+        scope = maven_sources(sources, inventory.maven_project) if inventory.ecosystem == "Maven" else sources
+        symbols = [symbol for finding in lock["findings"] for adv in finding["advisories"] for symbol in (adv.get("symbols") or ())]
+        java_calls = java_call_index(scope, symbols) if inventory.ecosystem == "Maven" and scope is not None else None
+        by_package = {}
+        for package in inventory.packages:
+            by_package.setdefault(package.name, []).append(package)
+        for finding in lock["findings"]:
+            packages = by_package[finding["package"]]
+            bound = len(packages) == 1 and packages[0].direct is not None
+            for adv in finding["advisories"]:
+                if inventory.ecosystem == "Maven" and (scope is None or not bound):
+                    reach = Reach("undetermined", "이 Maven 의존성의 고정 버전을 단일 빌드 모듈에 연결할 수 없습니다")
+                elif java_calls is not None:
+                    reach = java_calls.reach(adv.get("symbols") or [])
+                else:
+                    reach = reachability(scope, finding["ecosystem"], finding["package"], adv.get("symbols") or [])
+                adv["reachability"] = {"status": reach.status, "reason": reach.reason, "locations": reach.locations}

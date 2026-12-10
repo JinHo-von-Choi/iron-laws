@@ -8,7 +8,11 @@
 
 import fnmatch
 import os
+import re
+from collections import OrderedDict
 from collections.abc import Generator
+from copy import copy
+from functools import lru_cache
 from pathlib import Path
 
 from iron_laws.core.build_manifest import classify, exclude_pattern, listed_files
@@ -17,13 +21,43 @@ from iron_laws.core.models import Diagnostic
 from iron_laws.core.paths import is_test_path, looks_vendored_js
 from iron_laws.engine.languages import detect_language
 from iron_laws.engine.project import matches_gitignore
-from iron_laws.engine.source import MAX_REGEX_LINE, SourceFile
+from iron_laws.engine.source import MAX_REGEX_LINE, BatchSourceState, SourceFile
 
 BINARY_PROBE_BYTES = 8000
 DEFAULT_EXCLUDE_SET = frozenset(DEFAULT_EXCLUDES)
 # 사람이 쓴 코드를 압축해 배포하는 일이 흔한 확장자. 이 밖의 원본 코드는 줄이 길어도 전체를 점검한다
 MINIFIED_SUFFIXES = frozenset({".js", ".mjs", ".cjs", ".css"})
 SKIP_HINT = "생성·압축·제3자 파일이 맞으면 .iron-laws.yml의 excludes에 경로를 넣으십시오"
+
+
+@lru_cache(maxsize=128)
+def _exclude_patterns(patterns: tuple[str, ...]) -> tuple[dict[str, int], dict[str, int], re.Pattern | None]:
+    exact: dict[str, int] = {}
+    literal: dict[str, int] = {}
+    globs = []
+    for position, pattern in enumerate(patterns):
+        exact.setdefault(pattern, position)
+        if any(symbol in pattern for symbol in "*?["):
+            globs.append(f"(?P<g{position}>{fnmatch.translate(os.path.normcase(pattern))})")
+        else:
+            literal.setdefault(os.path.normcase(pattern), position)
+    return exact, literal, re.compile("|".join(globs)) if globs else None
+
+
+def _configured_exclude(relative: Path, patterns: tuple[str, ...]) -> str | None:
+    exact, literal, globs = _exclude_patterns(patterns)
+    limit = len(patterns)
+    path, basename = os.path.normcase(relative.as_posix()), os.path.normcase(relative.name)
+    first = min(literal.get(path, limit), literal.get(basename, limit))
+    for part in relative.parts:
+        first = min(first, exact.get(part, limit))
+    if globs is not None:
+        match = globs.match(path)
+        if match is not None:
+            first = min(first, int(match.lastgroup[1:]))
+        if path != basename and (match := globs.match(basename)) is not None:
+            first = min(first, int(match.lastgroup[1:]))
+    return patterns[first] if first < limit else None
 
 
 def looks_minified(content: str) -> bool:
@@ -47,8 +81,44 @@ def _decode(raw: bytes) -> tuple[str, str | None]:
         return raw.decode("utf-8", errors="replace"), "인코딩을 알 수 없어 일부 글자를 대체해 읽었습니다"
 
 
+class BatchSourceCache:
+    """배치 동안 작은 소스의 바이트가 같을 때만 입력과 구문 트리를 재사용한다."""
+
+    MAX_INPUT_BYTES = 128 * 1024
+    MAX_FILES = 4096
+
+    def __init__(self) -> None:
+        self._files: OrderedDict[Path, tuple[bytes, SourceFile]] = OrderedDict()
+        self._bytes = 0
+
+    def lookup(self, path: Path, raw: bytes) -> SourceFile | None:
+        item = self._files.pop(path, None)
+        if item is None:
+            return None
+        if item[0] != raw:
+            self._bytes -= len(item[0])
+            return None
+        self._files[path] = item
+        return copy(item[1])
+
+    def remember(self, raw: bytes, source: SourceFile) -> None:
+        if len(raw) <= self.MAX_INPUT_BYTES and source.lang is not None:
+            source.batch_state = BatchSourceState()
+            self._files[source.path] = raw, copy(source)
+            self._bytes += len(raw)
+            while self._bytes > self.MAX_INPUT_BYTES or len(self._files) > self.MAX_FILES:
+                _, (expired, _) = self._files.popitem(last=False)
+                self._bytes -= len(expired)
+
+    def release_trees(self) -> None:
+        for _, source in self._files.values():
+            source.batch_state.root = None
+
+
 class ScanFileReader:
     """AuditScanner의 파일 선택·읽기 부분. root_path·config·confine_root와 집계용 속성은 AuditScanner가 만든다."""
+
+    batch_sources: BatchSourceCache | None = None
 
     # -- 경로 --
     def _repo_relative_prefix(self) -> str:
@@ -61,22 +131,18 @@ class ScanFileReader:
         return ""
 
     def _relative(self, path: Path) -> Path:
-        if self.root_path.is_file():
+        if self._root_is_file:
             # 파일 하나를 점검할 때 프로젝트 안의 위치(single_file_rel)를 알면 그 경로로 판정한다(시험 파일 판정, 제외 패턴, 기준선 지문)
             return getattr(self, "single_file_rel", None) or Path(path.name)
         return path.relative_to(self.root_path)
 
     def _matching_exclude(self, path: Path) -> str | None:
-        rel = self._relative(path)
-        rel_posix = rel.as_posix()
-        if self.config.respect_gitignore and matches_gitignore(self._gitignore_patterns, rel_posix):
+        return self._relative_exclude(self._relative(path), tuple(self.config.excludes))
+
+    def _relative_exclude(self, rel: Path, patterns: tuple[str, ...]) -> str | None:
+        if self.config.respect_gitignore and matches_gitignore(self._gitignore_patterns, rel.as_posix()):
             return "(.gitignore)"
-        for ex in self.config.excludes:
-            if ex in rel.parts:
-                return ex
-            if fnmatch.fnmatch(rel_posix, ex) or fnmatch.fnmatch(rel.name, ex):
-                return ex
-        return None
+        return _configured_exclude(rel, patterns)
 
     def _should_exclude(self, path: Path) -> bool:
         return self._matching_exclude(path) is not None
@@ -87,16 +153,22 @@ class ScanFileReader:
         return any(fnmatch.fnmatch(path.name, pat) for pat in SPECIAL_FILE_PATTERNS)
 
     def discover_files(self) -> Generator[Path]:
-        if self.root_path.is_file():
-            yield self.root_path
+        for path, _ in self._discover_paths():
+            yield path
+
+    def _discover_paths(self) -> Generator[tuple[Path, Path]]:
+        if self._root_is_file:
+            yield self.root_path, self._relative(self.root_path)
             return
 
+        patterns = tuple(self.config.excludes)
         for dirpath, dirnames, filenames in os.walk(self.root_path):
             current_dir = Path(dirpath)
+            relative_dir = current_dir.relative_to(self.root_path)
 
             kept = []
             for d in dirnames:
-                pattern = self._matching_exclude(current_dir / d)
+                pattern = self._relative_exclude(relative_dir / d, patterns)
                 if pattern is None:
                     kept.append(d)
                 else:
@@ -105,16 +177,17 @@ class ScanFileReader:
 
             for fname in filenames:
                 fpath = current_dir / fname
-                self._all_paths.add(self._relative(fpath).as_posix())
-                pattern = self._matching_exclude(fpath)
+                rel = relative_dir / fname
+                self._all_paths.add(rel.as_posix())
+                pattern = self._relative_exclude(rel, patterns)
                 if pattern is not None:
                     self._excluded_files[pattern] += 1
                     continue
                 if self._is_included(fpath):
                     if self.confine_root is not None and fpath.is_symlink() and not fpath.resolve().is_relative_to(self.confine_root):
-                        self._skipped.append({"path": self._relative(fpath).as_posix(), "reason": "허용된 폴더 밖을 가리키는 심볼릭 링크"})
+                        self._skipped.append({"path": rel.as_posix(), "reason": "허용된 폴더 밖을 가리키는 심볼릭 링크"})
                         continue
-                    yield fpath
+                    yield fpath, rel
                 else:
                     self._unscanned_ext[fpath.suffix.lower() or "(확장자 없음)"] += 1
 
@@ -203,8 +276,8 @@ class ScanFileReader:
         sources: list[SourceFile] = []
         data_skipped = 0
         max_bytes = self.config.limits.max_file_bytes
-        for file_path in self.discover_files():
-            rel_path = self._relative(file_path)
+        cache = self.batch_sources
+        for file_path, rel_path in self._discover_paths():
             rel = rel_path.as_posix()
             try:
                 if file_path.stat().st_size > max_bytes:
@@ -214,6 +287,9 @@ class ScanFileReader:
             except OSError as e:
                 self._skipped.append({"path": rel, "reason": f"읽기 실패: {e.strerror or e}", "basis": "error"})
                 self._diagnostics.append(Diagnostic(kind="read", severity="error", file_path=rel, message=f"파일을 읽지 못해 점검하지 못했습니다: {e.strerror or e}"))
+                continue
+            if cache is not None and (cached := cache.lookup(rel_path, raw)) is not None:
+                sources.append(cached)
                 continue
             if b"\0" in raw[:BINARY_PROBE_BYTES]:
                 data_skipped += self._skip_by_guess(rel_path, "이진 파일로 판단")
@@ -234,7 +310,10 @@ class ScanFileReader:
                     kind="long_line", severity="warning", file_path=rel,
                     message=f"{MAX_REGEX_LINE:,}자를 넘는 줄 {long_lines}개는 줄 단위 규칙이 읽지 않았습니다(구문 트리 규칙은 읽었습니다)",
                 ))
-            sources.append(SourceFile(rel_path, content, is_test=is_test_path(rel_path)))
+            source = SourceFile(rel_path, content, is_test=is_test_path(rel_path))
+            if cache is not None and note is None and not long_lines:
+                cache.remember(raw, source)
+            sources.append(source)
         if data_skipped:
             self._diagnostics.append(Diagnostic(kind="skipped", severity="warning", message=f"자료 파일 {data_skipped}개를 크기·이진·압축 여부로 보고 건너뛰었습니다(목록은 skipped_files)"))
         sources.sort(key=lambda f: f.path.as_posix())

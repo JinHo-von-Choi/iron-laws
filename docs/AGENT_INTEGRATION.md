@@ -1,5 +1,7 @@
 # 코딩 에이전트와 연결하기
 
+MCP `check`의 `impact_since`는 CLI `--impact-since`와 같은 검토 범위를 추가하고 전체 지적으로 판정합니다. 진단에는 지적 ID와 근거 위치를 포함합니다. LSP는 편집 중인 한 파일의 지적 ID와 근거를 내보내며, 동일한 열린 내용을 다시 저장하면 직전 진단을 재사용합니다. 파일 간 권한과 매퍼 근거는 프로젝트 점검에서 확인합니다.
+
 Claude Code, Codex CLI, Cursor 같은 코딩 에이전트가 점검 결과를 바로 받도록 연결하는 방법입니다. 방법은 세 가지입니다.
 
 | 방법 | 용도 |
@@ -53,6 +55,18 @@ Claude Code는 [플러그인](#claude-code-플러그인으로-한-번에-설치)
 설정 파일은 마지막 커밋과 비교해서, 점검을 약하게 만드는 변경을 적습니다. `fail_on` 상향, 점검 제외 경로·끈 규칙 추가, `limits` 상향, 보호 경로 제거가 해당합니다.
 
 보호 대상은 `policies.protected_paths`로 더하고 `policies.protected_paths_exclude`로 기본 목록에서 뺍니다. 이 두 설정은 마지막 커밋의 내용을 씁니다. 그래서 에이전트가 같은 세션에서 설정을 고쳐 보호를 풀 수 없습니다. 설정 파일과 승인·기준선 기록은 목록에서 뺄 수 없습니다. 사람이 터미널에서 직접 고치는 편집은 훅을 거치지 않으므로 알리지 않습니다.
+
+### 편집 훅 로컬 워커
+
+Unix 환경에서 같은 프로젝트의 편집 훅을 계속 실행할 때 로컬 워커를 사용할 수 있습니다. 프로젝트 루트에서 사용자 전용 소켓 디렉터리를 만들고 워커를 실행합니다.
+
+```bash
+worker_dir=$(mktemp -d)
+iron-laws hook claude-code --serve --worker "$worker_dir/hook.sock" &
+iron-laws hook claude-code --worker "$worker_dir/hook.sock"
+```
+
+마지막 명령을 에이전트의 훅에 등록합니다. 워커는 같은 프로젝트 안에서 해당 에이전트의 이벤트를 처리하고, 기본 300초 동안 요청이 없으면 종료합니다. 준비된 워커로 시간을 재려면 `benchmarks.product_acceptance hook`에 같은 `--worker` 경로를 넘깁니다.
 
 ## MCP 서버
 

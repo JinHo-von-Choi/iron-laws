@@ -12,6 +12,7 @@
 
 import hashlib
 import json
+import logging
 from functools import cache
 from importlib.resources import files
 
@@ -19,6 +20,7 @@ import yaml
 from pydantic import BaseModel, Field
 
 MOIS_PACK_ID = "mois-2021-impl"
+logger = logging.getLogger(__name__)
 
 
 class PackItem(BaseModel):
@@ -87,17 +89,24 @@ def _file_packs() -> list[StandardPack]:
     return packs
 
 
-def _mois_pack() -> StandardPack:
+def _mois_mapping(item_ids: set[str]) -> dict[str, list[str]]:
+    try:
+        raw = files("iron_laws.standards").joinpath("data", "mois_rule_mapping.json").read_text(encoding="utf-8")
+        mapping = json.loads(raw)
+        if isinstance(mapping, dict) and mapping and all(isinstance(ids, list) and ids and all(isinstance(i, str) and i in item_ids for i in ids) for ids in mapping.values()):
+            return mapping
+    except (OSError, ValueError, RecursionError) as error:
+        logger.debug("행안부 대응표를 규칙에서 다시 만듭니다: %s", type(error).__name__)
     from iron_laws.reporters.coverage import rule_item_ids
-    from iron_laws.rules.catalog import ALL_RULES
+    from iron_laws.rules.catalog import all_rule_classes
+
+    return {cls.rule_id: ids for cls in all_rule_classes() if (ids := rule_item_ids(cls()))}
+
+
+def _mois_pack() -> StandardPack:
     from iron_laws.standards.registry import _impl_doc, impl_items
 
-    mapping: dict[str, list[str]] = {}
-    for rule_cls in ALL_RULES:
-        rule = rule_cls()
-        ids = rule_item_ids(rule)
-        if ids:
-            mapping[rule.rule_id] = ids
+    items = [PackItem(id=i.id, name=i.name) for i in impl_items().values()]
     doc = _impl_doc()
     pack = StandardPack(
         id=MOIS_PACK_ID,
@@ -105,8 +114,8 @@ def _mois_pack() -> StandardPack:
         edition=str(doc.get("edition", "2021-11")),
         source_url="",
         retrieved_at="",
-        items=[PackItem(id=i.id, name=i.name) for i in impl_items().values()],
-        mapping=mapping,
+        items=items,
+        mapping=_mois_mapping({item.id for item in items}),
     )
     pack.sha256 = pack.content_sha256()
     pack.verified_edition, pack.verified_sha256 = pack.edition, pack.sha256  # 규칙마다 사람이 정한 근거에서 만든 대응이다

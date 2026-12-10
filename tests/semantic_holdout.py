@@ -20,8 +20,8 @@ HOLDOUT_SCAN: list[ScanCase] = [
         "django",
         ".py",
         "IL-504",
-        "import os\n@C@ = ('a', 'b')\n\ndef @FN@(request):\n    @V@ = request.GET['c']\n    if @V@ not in @C@:\n        raise ValueError('no')\n    os.system('run ' + @V@)\n",
-        "import os\n@C@ = ('a', 'b')\n\ndef @FN@(request):\n    @V@ = request.GET['c']\n    if @V@ not in @C@:\n        raise ValueError('no')\n    @V@ = request.GET['d']\n    os.system('run ' + @V@)\n",
+        "import os\n@C@ = ('a', 'b')\n\ndef @FN@(request):\n    @V@ = request.GET['c']\n    if @V@ not in @C@:\n        raise ValueError('no')\n    os.system('run ' + @V@)@BENCH@\n",
+        "import os\n@C@ = ('a', 'b')\n\ndef @FN@(request):\n    @V@ = request.GET['c']\n    if @V@ not in @C@:\n        raise ValueError('no')\n    @V@ = request.GET['d']\n    os.system('run ' + @V@)@BENCH@\n",
     ),
     ScanCase(
         "dj-path-resolve-confined",
@@ -30,9 +30,9 @@ HOLDOUT_SCAN: list[ScanCase] = [
         ".py",
         "IL-502",
         DJ_HEAD
-        + "BASE = Path('/srv')\n\ndef @FN@(request):\n    target = (BASE / request.GET['p']).resolve()\n    if not target.is_relative_to(BASE):\n        raise PermissionError('no')\n    return target.read_text()\n",
+        + "BASE = Path('/srv')\n\ndef @FN@(request):\n    target = (BASE / request.GET['p']).resolve()\n    if not target.is_relative_to(BASE):\n        raise PermissionError('no')\n    return target.read_text()@BENCH@\n",
         DJ_HEAD
-        + "BASE = Path('/srv')\n\ndef @FN@(request):\n    target = (BASE / request.GET['p']).resolve()\n    return target.read_text()\n",
+        + "BASE = Path('/srv')\n\ndef @FN@(request):\n    target = (BASE / request.GET['p']).resolve()\n    return target.read_text()@BENCH@\n",
     ),
     ScanCase(
         "dj-sql-raw",
@@ -40,8 +40,8 @@ HOLDOUT_SCAN: list[ScanCase] = [
         "django",
         ".py",
         "IL-501",
-        "def @FN@(request, User):\n    return User.objects.raw('SELECT * FROM t WHERE id = %s', [request.GET['i']])\n",
-        "def @FN@(request, User):\n    return User.objects.raw('SELECT * FROM t WHERE id = ' + request.GET['i'])\n",
+        "def @FN@(request, User):\n    return User.objects.raw('SELECT * FROM t WHERE id = %s', [request.GET['i']])@BENCH@\n",
+        "def @FN@(request, User):\n    return User.objects.raw('SELECT * FROM t WHERE id = ' + request.GET['i'])@BENCH@\n",
     ),
     ScanCase(
         "dj-cmd-popen",
@@ -49,8 +49,8 @@ HOLDOUT_SCAN: list[ScanCase] = [
         "django",
         ".py",
         "IL-504",
-        "import subprocess\n\ndef @FN@(request):\n    return subprocess.Popen(['ls', request.GET['d']])\n",
-        "import subprocess\n\ndef @FN@(request):\n    return subprocess.Popen('ls ' + request.GET['d'], shell=True)\n",
+        "import subprocess\n\ndef @FN@(request):\n    return subprocess.Popen(['ls', request.GET['d']])@BENCH@\n",
+        "import subprocess\n\ndef @FN@(request):\n    return subprocess.Popen('ls ' + request.GET['d'], shell=True)@BENCH@\n",
     ),
     ScanCase(
         "dj-path-basename",
@@ -58,8 +58,8 @@ HOLDOUT_SCAN: list[ScanCase] = [
         "django",
         ".py",
         "IL-502",
-        "import os\n\ndef @FN@(request):\n    return open('/srv/' + os.path.basename(request.POST['f'])).read()\n",
-        "def @FN@(request):\n    return open('/srv/' + request.POST['f']).read()\n",
+        "import os\n\ndef @FN@(request):\n    return open('/srv/' + os.path.basename(request.POST['f'])).read()@BENCH@\n",
+        "def @FN@(request):\n    return open('/srv/' + request.POST['f']).read()@BENCH@\n",
     ),
     # ---- 순수 PHP ----
     ScanCase(
@@ -105,8 +105,8 @@ HOLDOUT_SCAN: list[ScanCase] = [
         "spring",
         ".java",
         "IL-504",
-        'import org.springframework.web.bind.annotation.*;\n@RestController\npublic class A {\n  @GetMapping("/x")\n  public String @FN@(@RequestParam String d) throws Exception {\n    Runtime.getRuntime().exec(new String[]{"ls", d});\n    return "ok";\n  }\n}\n',
-        'import org.springframework.web.bind.annotation.*;\n@RestController\npublic class A {\n  @GetMapping("/x")\n  public String @FN@(@RequestParam String d) throws Exception {\n    Runtime.getRuntime().exec("ls " + d);\n    return "ok";\n  }\n}\n',
+        'import org.springframework.web.bind.annotation.*;\n@RestController\npublic class A {\n  @GetMapping("/x")\n  public String @FN@(@RequestParam String d) throws Exception {\n    Runtime.getRuntime().exec(new String[]{"ls", d});@BENCH@\n    return "ok";\n  }\n}\n',
+        'import org.springframework.web.bind.annotation.*;\n@RestController\npublic class A {\n  @GetMapping("/x")\n  public String @FN@(@RequestParam String d) throws Exception {\n    Runtime.getRuntime().exec("ls " + d);@BENCH@\n    return "ok";\n  }\n}\n',
     ),
     ScanCase(
         "java-spring-file",
@@ -114,8 +114,8 @@ HOLDOUT_SCAN: list[ScanCase] = [
         "spring",
         ".java",
         "IL-502",
-        'import org.springframework.web.bind.annotation.*;\n@RestController\npublic class A {\n  @GetMapping("/x")\n  public String @FN@(@RequestParam String name) throws Exception {\n    java.io.File f = new java.io.File("/srv", "fixed.txt");\n    return new String(java.nio.file.Files.readAllBytes(f.toPath()));\n  }\n}\n',
-        'import org.springframework.web.bind.annotation.*;\n@RestController\npublic class A {\n  @GetMapping("/x")\n  public String @FN@(@RequestParam String name) throws Exception {\n    java.io.File f = new java.io.File("/srv/" + name);\n    return new String(java.nio.file.Files.readAllBytes(f.toPath()));\n  }\n}\n',
+        'import org.springframework.web.bind.annotation.*;\n@RestController\npublic class A {\n  @GetMapping("/x")\n  public String @FN@(@RequestParam String name) throws Exception {\n    java.io.File f = new java.io.File("/srv", "fixed.txt");@BENCH@\n    return new String(java.nio.file.Files.readAllBytes(f.toPath()));@BENCH@\n  }\n}\n',
+        'import org.springframework.web.bind.annotation.*;\n@RestController\npublic class A {\n  @GetMapping("/x")\n  public String @FN@(@RequestParam String name) throws Exception {\n    java.io.File f = new java.io.File("/srv/" + name);@BENCH@\n    return new String(java.nio.file.Files.readAllBytes(f.toPath()));@BENCH@\n  }\n}\n',
     ),
     ScanCase(
         "java-xxe-stax-reset",
@@ -142,8 +142,8 @@ HOLDOUT_SCAN: list[ScanCase] = [
         "fastapi",
         ".py",
         "IL-501",
-        "async def @FN@(request, conn):\n    return await conn.fetch('SELECT * FROM t WHERE id = $1', request.query_params['i'])\n",
-        "async def @FN@(request, conn):\n    return await conn.fetch(f\"SELECT * FROM t WHERE id = {request.query_params['i']}\")\n",
+        "async def @FN@(request, conn):\n    return await conn.fetch('SELECT * FROM t WHERE id = $1', request.query_params['i'])@BENCH@\n",
+        'async def @FN@(request, conn):\n    return await conn.fetch(f"SELECT * FROM t WHERE id = {request.query_params[\'i\']}")@BENCH@\n',
     ),
     ScanCase(
         "fastapi-path-basename",
@@ -151,8 +151,8 @@ HOLDOUT_SCAN: list[ScanCase] = [
         "fastapi",
         ".py",
         "IL-502",
-        "import os\n\nasync def @FN@(request):\n    return open('/srv/' + os.path.basename(request.path_params['name'])).read()\n",
-        "async def @FN@(request):\n    return open('/srv/' + request.path_params['name']).read()\n",
+        "import os\n\nasync def @FN@(request):\n    return open('/srv/' + os.path.basename(request.path_params['name'])).read()@BENCH@\n",
+        "async def @FN@(request):\n    return open('/srv/' + request.path_params['name']).read()@BENCH@\n",
     ),
 ]
 

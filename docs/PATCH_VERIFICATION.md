@@ -212,6 +212,19 @@ iron-laws approvals stats      --store ...                            # 검토�
 
 ### 검토 묶음 (`review-bundle`)
 
+`tenancy`를 설정한 Java 프로젝트에서는 Spring 라우트의 인증·권한 근거, 확인된 서비스 호출, MyBatis 문장 위치와 소속 조건을 검토 묶음에 함께 표시합니다. 확인한 호출 경로의 값 출처와 매퍼 지점 자체의 판정은 별도 필드입니다. 해석하지 못한 호출이나 분석 한도도 같은 라우트의 공백으로 표시합니다. JSON에서는 `access_trace`를 확인할 수 있습니다.
+
+`--impact-since`는 기준 커밋, 후보 HEAD, 직접 변경과 영향 파일을 더합니다. `--baseline`을 주면 새 구조 위반과 재검토 지적을 확인할 수 있습니다. `--trusted-ref`는 기준 브랜치 정책을 읽습니다.
+
+```bash
+iron-laws review-bundle . --trusted-ref origin/main --impact-since origin/main --format json -o review.json
+iron-laws review-bundle . --trusted-ref origin/main --impact-since origin/main --format json --compare-to review.json
+```
+
+`--compare-to`는 코드·정책 해시, 전체 지적의 ID·확신도·근거, 최종 통과 여부, 승인과 분석 공백을 대조합니다. 일치하면 JSON의 `replay.reproduced`가 참입니다. 차이가 있으면 `replay.differences`와 종료코드 1로 알립니다. 판정 비교에는 `findings`와 `run.is_passed`가 담긴 묶음을 사용합니다.
+
+`--architecture-history .iron-laws-health.jsonl`은 같은 브랜치와 규칙 집합의 `architecture --trend` 기록을 현재 지표와 대조합니다. `--performance-evidence`는 별도로 수집한 반복 측정 JSON을 검토에 첨부합니다. 첨부 측정값과 구조 추이는 점검의 통과 여부와 별도로 표시됩니다.
+
 `iron-laws review-bundle . --approvals ...`는 코드 변경 뒤 확인할 것을 한 묶음으로 만듭니다: 바뀐 전제, 승인마다 유지·무효·판정 불가와 이유·근거 ID, 해야 할 일, 남은 공백, 다시 실행하는 방법. AI 요약이 아니라 기록된 근거에서 만들며 같은 입력이면 같은 결과가 나옵니다.
 
 - 승인 5개 중 2개만 영향을 받으면 다시 볼 이유 2개와 유지하는 이유 3개가 모두 나옵니다.
@@ -219,6 +232,8 @@ iron-laws approvals stats      --store ...                            # 검토�
 - 종료코드: `0` 할 일 없음, `1` 할 일 있음, `2` 점검 불완전·입력 오류.
 
 ### 시범 운영 기록 (`pilot`)
+
+`pilot assign --project`에 프로젝트 이름표를 넣습니다. 프로젝트마다 같은 PR 번호를 배정할 수 있습니다. 발행과 재실행, 검토 시간 기록에는 배정에 사용한 `--project`를 지정합니다. 배포자는 깨끗한 후보 커밋 체크아웃에서 `review-bundle --format json --pilot-store ../pilot.jsonl --pilot-pr 42 --project service-a --output ../original.json`으로 원본 묶음을 연결합니다. 승인자는 같은 커밋을 체크아웃하고, 묶음의 복사용 명령에 `--compare-to ../original.json`을 붙여 재실행합니다. 파일럿 원장, 출력, 캐시는 체크아웃 밖에 둡니다. 그런 다음 `pilot record 42 --project service-a --store ../pilot.jsonl --minutes 10`으로 검토 시간을 기록합니다. `product_evidence`는 같은 프로젝트·PR·커밋·원본 해시에 연결된 재실행을 집계합니다. Windows에서 복사용 명령은 PowerShell 문법으로 표시합니다.
 
 팀이 오철칙을 썼을 때 검토 비용이 실제로 줄었는지 재는 로컬 기록입니다.
 

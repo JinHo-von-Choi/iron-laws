@@ -1,0 +1,486 @@
+{
+ "IL-101": [
+  "iron_laws.rules.secrets_crypto",
+  "HardcodedSecretRule"
+ ],
+ "IL-108": [
+  "iron_laws.rules.secrets_crypto",
+  "HardcodedCredentialCompareRule"
+ ],
+ "IL-102": [
+  "iron_laws.rules.secrets_crypto",
+  "InsecureCryptoRule"
+ ],
+ "IL-103": [
+  "iron_laws.rules.secrets_crypto",
+  "KeyLengthRule"
+ ],
+ "IL-104": [
+  "iron_laws.rules.secrets_crypto",
+  "WeakRandomRule"
+ ],
+ "IL-105": [
+  "iron_laws.rules.secrets_crypto",
+  "JwtVerificationRule"
+ ],
+ "IL-106": [
+  "iron_laws.rules.secrets_crypto",
+  "TlsVerificationRule"
+ ],
+ "IL-107": [
+  "iron_laws.rules.secrets_crypto",
+  "UnsaltedPasswordHashRule"
+ ],
+ "IL-109": [
+  "iron_laws.rules.secrets_crypto_exposure",
+  "PlaintextTransportRule"
+ ],
+ "IL-110": [
+  "iron_laws.rules.secrets_crypto_exposure",
+  "WeakPasswordPolicyRule"
+ ],
+ "IL-111": [
+  "iron_laws.rules.secrets_crypto_exposure",
+  "CommentSensitiveInfoRule"
+ ],
+ "IL-112": [
+  "iron_laws.rules.secrets_crypto_exposure",
+  "SensitiveCookieRule"
+ ],
+ "IL-113": [
+  "iron_laws.rules.secrets_crypto_exposure",
+  "DownloadAndExecuteRule"
+ ],
+ "IL-114": [
+  "iron_laws.rules.secrets_crypto_exposure",
+  "PermissionRule"
+ ],
+ "AI-123": [
+  "iron_laws.rules.secrets_crypto_exposure",
+  "ResponseSecretRule"
+ ],
+ "IL-301": [
+  "iron_laws.rules.errors",
+  "SwallowedExceptionRule"
+ ],
+ "IL-304": [
+  "iron_laws.rules.errors",
+  "BroadExceptionRule"
+ ],
+ "IL-305": [
+  "iron_laws.rules.errors",
+  "ErrorExposureRule"
+ ],
+ "IL-303": [
+  "iron_laws.rules.errors",
+  "AuthBypassRule"
+ ],
+ "IL-307": [
+  "iron_laws.rules.errors_defaults",
+  "FailureAsDefaultRule"
+ ],
+ "IL-531": [
+  "iron_laws.rules.errors_defaults",
+  "ValidationMessageMismatchRule"
+ ],
+ "IL-308": [
+  "iron_laws.rules.errors_failopen",
+  "FailOpenCheckRule"
+ ],
+ "IL-302": [
+  "iron_laws.rules.errors_tests",
+  "DisabledTestRule"
+ ],
+ "IL-306": [
+  "iron_laws.rules.errors_tests",
+  "TestWithoutAssertionRule"
+ ],
+ "IL-512": [
+  "iron_laws.rules.injection_boundaries",
+  "SecurityDecisionInputRule"
+ ],
+ "IL-526": [
+  "iron_laws.rules.injection_boundaries",
+  "TrustBoundaryRule"
+ ],
+ "IL-533": [
+  "iron_laws.rules.injection_boundaries",
+  "NoSqlInjectionRule"
+ ],
+ "IL-508": [
+  "iron_laws.rules.injection_documents",
+  "LdapInjectionRule"
+ ],
+ "IL-509": [
+  "iron_laws.rules.injection_documents",
+  "XxeRule"
+ ],
+ "IL-510": [
+  "iron_laws.rules.injection_documents",
+  "CsrfDisabledRule"
+ ],
+ "IL-527": [
+  "iron_laws.rules.injection_documents",
+  "XPathInjectionRule"
+ ],
+ "IL-501": [
+  "iron_laws.rules.injection_execution",
+  "SqlInjectionRule"
+ ],
+ "IL-503": [
+  "iron_laws.rules.injection_execution",
+  "CodeInjectionRule"
+ ],
+ "IL-504": [
+  "iron_laws.rules.injection_execution",
+  "CommandInjectionRule"
+ ],
+ "IL-502": [
+  "iron_laws.rules.injection_paths",
+  "PathTraversalRule"
+ ],
+ "IL-513": [
+  "iron_laws.rules.injection_paths",
+  "UploadFilenameRule"
+ ],
+ "IL-536": [
+  "iron_laws.rules.injection_redos",
+  "RegexDosRule"
+ ],
+ "IL-505": [
+  "iron_laws.rules.injection_web",
+  "XssRule"
+ ],
+ "IL-506": [
+  "iron_laws.rules.injection_web",
+  "SsrfRule"
+ ],
+ "IL-507": [
+  "iron_laws.rules.injection_web",
+  "OpenRedirectRule"
+ ],
+ "IL-511": [
+  "iron_laws.rules.injection_web",
+  "HeaderInjectionRule"
+ ],
+ "IL-534": [
+  "iron_laws.rules.auth_flow",
+  "LoginStateRule"
+ ],
+ "IL-535": [
+  "iron_laws.rules.auth_flow",
+  "FailResetRule"
+ ],
+ "IL-515": [
+  "iron_laws.rules.code_quality",
+  "DeserializationRule"
+ ],
+ "IL-516": [
+  "iron_laws.rules.code_quality",
+  "ToctouRule"
+ ],
+ "IL-517": [
+  "iron_laws.rules.code_quality",
+  "InfiniteLoopRule"
+ ],
+ "IL-518": [
+  "iron_laws.rules.code_quality",
+  "ResourceLeakRule"
+ ],
+ "IL-519": [
+  "iron_laws.rules.code_quality",
+  "NullDereferenceRule"
+ ],
+ "IL-520": [
+  "iron_laws.rules.code_quality",
+  "DebugCodeRule"
+ ],
+ "IL-521": [
+  "iron_laws.rules.code_quality",
+  "ServletSharedFieldRule"
+ ],
+ "IL-522": [
+  "iron_laws.rules.code_quality",
+  "PrivateArrayExposureRule"
+ ],
+ "IL-523": [
+  "iron_laws.rules.code_quality",
+  "DnsDecisionRule"
+ ],
+ "IL-524": [
+  "iron_laws.rules.code_quality",
+  "WeakApiRule"
+ ],
+ "IL-514": [
+  "iron_laws.rules.code_quality_memory",
+  "MemorySafetyRule"
+ ],
+ "IL-528": [
+  "iron_laws.rules.code_quality_memory",
+  "UseAfterFreeRule"
+ ],
+ "IL-529": [
+  "iron_laws.rules.code_quality_memory",
+  "UninitializedVariableRule"
+ ],
+ "AI-109": [
+  "iron_laws.rules.ai_code_access",
+  "ClientSideAuthRule"
+ ],
+ "AI-112": [
+  "iron_laws.rules.ai_code_access",
+  "LoggingSafetyRule"
+ ],
+ "AI-113": [
+  "iron_laws.rules.ai_code_access",
+  "IdorRule"
+ ],
+ "AI-108": [
+  "iron_laws.rules.ai_code_access",
+  "DatabaseAccessPolicyRule"
+ ],
+ "IL-525": [
+  "iron_laws.rules.ai_code_access",
+  "UnauthenticatedEndpointRule"
+ ],
+ "AI-115": [
+  "iron_laws.rules.ai_code_access",
+  "CookieFlagsRule"
+ ],
+ "AI-127": [
+  "iron_laws.rules.ai_code_access",
+  "AttackSurfaceDriftRule"
+ ],
+ "AI-101": [
+  "iron_laws.rules.ai_code_configuration",
+  "HardcodedConfigRule"
+ ],
+ "AI-102": [
+  "iron_laws.rules.ai_code_configuration",
+  "SecretDefaultFallbackRule"
+ ],
+ "AI-103": [
+  "iron_laws.rules.ai_code_configuration",
+  "FrontendSecretRule"
+ ],
+ "AI-105": [
+  "iron_laws.rules.ai_code_configuration",
+  "CorsRule"
+ ],
+ "AI-106": [
+  "iron_laws.rules.ai_code_configuration",
+  "InsecureSettingsRule"
+ ],
+ "AI-110": [
+  "iron_laws.rules.ai_code_configuration",
+  "DevOpsConfigRule"
+ ],
+ "AI-104": [
+  "iron_laws.rules.ai_code_configuration",
+  "CommittedSecretFilesRule"
+ ],
+ "AI-114": [
+  "iron_laws.rules.ai_code_configuration",
+  "SecurityHardeningAdviceRule"
+ ],
+ "AI-126": [
+  "iron_laws.rules.ai_code_session",
+  "SessionPolicyRule"
+ ],
+ "AI-111": [
+  "iron_laws.rules.ai_code_supply_chain",
+  "SupplyChainRule"
+ ],
+ "AI-124": [
+  "iron_laws.rules.ai_code_tenancy",
+  "GetStateChangeRule"
+ ],
+ "AI-125": [
+  "iron_laws.rules.ai_code_tenancy",
+  "UnboundedPageSizeRule"
+ ],
+ "AI-129": [
+  "iron_laws.rules.ai_code_tenancy",
+  "TenantBoundaryRule"
+ ],
+ "AIA-101": [
+  "iron_laws.rules.ai_attack",
+  "AgentRuleFileRule"
+ ],
+ "AIA-102": [
+  "iron_laws.rules.ai_attack",
+  "McpConfigRule"
+ ],
+ "AIA-111": [
+  "iron_laws.rules.ai_attack",
+  "AgentPermissionRule"
+ ],
+ "AIA-106": [
+  "iron_laws.rules.ai_attack",
+  "ModelLoadingRule"
+ ],
+ "AIA-110": [
+  "iron_laws.rules.ai_attack_context",
+  "UndelimitedContextRule"
+ ],
+ "AIA-103": [
+  "iron_laws.rules.ai_agent_surface",
+  "LlmOutputExecutionRule"
+ ],
+ "AIA-104": [
+  "iron_laws.rules.ai_agent_surface",
+  "SystemPromptInjectionRule"
+ ],
+ "AIA-105": [
+  "iron_laws.rules.ai_agent_surface",
+  "McpServerToolRule"
+ ],
+ "AIA-107": [
+  "iron_laws.rules.ai_agent_surface",
+  "BrowserModelKeyRule"
+ ],
+ "AIA-108": [
+  "iron_laws.rules.ai_agent_surface",
+  "UncappedLlmCallRule"
+ ],
+ "AIA-109": [
+  "iron_laws.rules.ai_agent_surface",
+  "PiiToLlmRule"
+ ],
+ "ARC-204": [
+  "iron_laws.rules.architecture_duplicates",
+  "DuplicateHelperRule"
+ ],
+ "ARC-205": [
+  "iron_laws.rules.architecture_practices",
+  "RepeatedLiteralRule"
+ ],
+ "ARC-208": [
+  "iron_laws.rules.architecture_practices",
+  "DtoMapMixRule"
+ ],
+ "ARC-209": [
+  "iron_laws.rules.architecture_practices",
+  "ErrorMessageScatterRule"
+ ],
+ "ARC-210": [
+  "iron_laws.rules.architecture_practices",
+  "AttributeKeyRule"
+ ],
+ "ARC-211": [
+  "iron_laws.rules.architecture_practices",
+  "ReusableObjectRule"
+ ],
+ "ARC-212": [
+  "iron_laws.rules.architecture_practices",
+  "DbInLoopRule"
+ ],
+ "ARC-201": [
+  "iron_laws.rules.architecture_structure",
+  "SizeAndComplexityRule"
+ ],
+ "ARC-202": [
+  "iron_laws.rules.architecture_structure",
+  "LayeringRule"
+ ],
+ "ARC-203": [
+  "iron_laws.rules.architecture_structure",
+  "CircularDependencyRule"
+ ],
+ "ARC-206": [
+  "iron_laws.rules.architecture_structure",
+  "NoTestsRule"
+ ],
+ "ARC-207": [
+  "iron_laws.rules.architecture_structure",
+  "LayerDirectionRule"
+ ],
+ "PERF-102": [
+  "iron_laws.rules.performance",
+  "NestedLoopRule"
+ ],
+ "PERF-103": [
+  "iron_laws.rules.performance",
+  "ExpensiveInLoopRule"
+ ],
+ "PERF-106": [
+  "iron_laws.rules.performance_indexes",
+  "MissingIndexRule"
+ ],
+ "PERF-104": [
+  "iron_laws.rules.performance_queries",
+  "UnboundedQueryRule"
+ ],
+ "PERF-105": [
+  "iron_laws.rules.performance_queries",
+  "BlockingInAsyncRule"
+ ],
+ "PERF-101": [
+  "iron_laws.rules.performance_queries",
+  "ManyQueriesRule"
+ ],
+ "OPS-101": [
+  "iron_laws.rules.operations",
+  "CiRunsTestsRule"
+ ],
+ "OPS-102": [
+  "iron_laws.rules.operations",
+  "MigrationRule"
+ ],
+ "OPS-103": [
+  "iron_laws.rules.operations",
+  "HealthCheckRule"
+ ],
+ "TYP-301": [
+  "iron_laws.rules.typing_rules",
+  "TypeScriptSafetyRule"
+ ],
+ "TYP-302": [
+  "iron_laws.rules.typing_rules",
+  "PythonTypingRule"
+ ],
+ "TYP-303": [
+  "iron_laws.rules.typing_rules",
+  "JavaTypingRule"
+ ],
+ "TYP-304": [
+  "iron_laws.rules.typing_rules",
+  "CSharpTypingRule"
+ ],
+ "TYP-305": [
+  "iron_laws.rules.typing_rules",
+  "SystemsTypingRule"
+ ],
+ "IL-530": [
+  "iron_laws.rules.review_rules",
+  "UploadVerificationRule"
+ ],
+ "AI-118": [
+  "iron_laws.rules.review_rules",
+  "CustomTokenRule"
+ ],
+ "AI-119": [
+  "iron_laws.rules.review_rules",
+  "FrameworkGuardRule"
+ ],
+ "AI-120": [
+  "iron_laws.rules.review_rules",
+  "GlobalExceptionHandlerRule"
+ ],
+ "AI-122": [
+  "iron_laws.rules.review_rules",
+  "SingleAdminRoleRule"
+ ],
+ "IL-532": [
+  "iron_laws.rules.review_rules_auth",
+  "LoginRateLimitRule"
+ ],
+ "AI-128": [
+  "iron_laws.rules.review_rules_auth",
+  "AuditTrailRule"
+ ],
+ "AI-121": [
+  "iron_laws.rules.review_rules_versions",
+  "VersionRule"
+ ]
+}

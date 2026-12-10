@@ -291,8 +291,13 @@ LIBRARY_OPERATORS: dict[str, Callable[[str, str], tuple[str, dict[str, str]] | N
 }
 
 
-def render(code: str, ext: str, operator: str | None = None) -> str:
+BENCH_MARK = "@BENCH@"
+
+
+def render(code: str, ext: str, operator: str | None = None, *, keep_bench_marks: bool = False) -> str:
     names = RENAMES if operator == "rename" else DEFAULT_NAMES
+    if not keep_bench_marks:
+        code = code.replace(BENCH_MARK, "")
     text = _fill(code, names)
     if operator and operator != "rename":
         text = OPERATORS[operator](text, ext)
@@ -337,142 +342,142 @@ DEV_SCAN: list[ScanCase] = [
     # ---- 허용 목록 검사 (flask) ----
     ScanCase(
         "py-cmd-allow-reassign", "allowlist", "flask", ".py", "IL-504",
-        _py("def @FN@():\n    @V@ = request.args['c']\n    if @V@ not in @C@:\n        return\n    os.system('run ' + @V@)\n"),
-        _py("def @FN@():\n    @V@ = request.args['c']\n    if @V@ not in @C@:\n        return\n    @V@ = request.args['d']\n    os.system('run ' + @V@)\n"),
+        _py("def @FN@():\n    @V@ = request.args['c']\n    if @V@ not in @C@:\n        return\n    os.system('run ' + @V@)@BENCH@\n"),
+        _py("def @FN@():\n    @V@ = request.args['c']\n    if @V@ not in @C@:\n        return\n    @V@ = request.args['d']\n    os.system('run ' + @V@)@BENCH@\n"),
     ),
     ScanCase(
         "py-cmd-allow-conditional", "allowlist", "flask", ".py", "IL-504",
-        _py("def @FN@(flag):\n    @V@ = request.args['c']\n    if @V@ not in @C@:\n        return\n    os.system('run ' + @V@)\n"),
-        _py("def @FN@(flag):\n    @V@ = request.args['c']\n    if flag:\n        if @V@ not in @C@:\n            return\n    os.system('run ' + @V@)\n"),
+        _py("def @FN@(flag):\n    @V@ = request.args['c']\n    if @V@ not in @C@:\n        return\n    os.system('run ' + @V@)@BENCH@\n"),
+        _py("def @FN@(flag):\n    @V@ = request.args['c']\n    if flag:\n        if @V@ not in @C@:\n            return\n    os.system('run ' + @V@)@BENCH@\n"),
     ),
     ScanCase(
         "py-cmd-allow-string-return", "allowlist", "flask", ".py", "IL-504",
-        _py("def @FN@():\n    @V@ = request.args['c']\n    if @V@ not in @C@:\n        raise ValueError('bad')\n    os.system('run ' + @V@)\n"),
-        _py("def @FN@():\n    @V@ = request.args['c']\n    if @V@ not in @C@:\n        print('return')\n    os.system('run ' + @V@)\n"),
+        _py("def @FN@():\n    @V@ = request.args['c']\n    if @V@ not in @C@:\n        raise ValueError('bad')\n    os.system('run ' + @V@)@BENCH@\n"),
+        _py("def @FN@():\n    @V@ = request.args['c']\n    if @V@ not in @C@:\n        print('return')\n    os.system('run ' + @V@)@BENCH@\n"),
     ),
     ScanCase(
         "py-cmd-allow-nested-return", "allowlist", "flask", ".py", "IL-504",
-        _py("def @FN@(flag):\n    @V@ = request.args['c']\n    if @V@ not in @C@:\n        return\n    os.system('run ' + @V@)\n"),
-        _py("def @FN@(flag):\n    @V@ = request.args['c']\n    if @V@ not in @C@:\n        if flag:\n            return\n    os.system('run ' + @V@)\n"),
+        _py("def @FN@(flag):\n    @V@ = request.args['c']\n    if @V@ not in @C@:\n        return\n    os.system('run ' + @V@)@BENCH@\n"),
+        _py("def @FN@(flag):\n    @V@ = request.args['c']\n    if @V@ not in @C@:\n        if flag:\n            return\n    os.system('run ' + @V@)@BENCH@\n"),
     ),
     ScanCase(
         "py-cmd-allow-passbranch", "allowlist", "flask", ".py", "IL-504",
-        _py("def @FN@():\n    @V@ = request.args['c']\n    if @V@ in @C@:\n        os.system('run ' + @V@)\n"),
-        _py("def @FN@():\n    @V@ = request.args['c']\n    if @V@ in @C@:\n        @V@ = request.args['d']\n        os.system('run ' + @V@)\n"),
+        _py("def @FN@():\n    @V@ = request.args['c']\n    if @V@ in @C@:\n        os.system('run ' + @V@)@BENCH@\n"),
+        _py("def @FN@():\n    @V@ = request.args['c']\n    if @V@ in @C@:\n        @V@ = request.args['d']\n        os.system('run ' + @V@)@BENCH@\n"),
     ),
     ScanCase(
         "py-cmd-allow-augmented", "allowlist", "flask", ".py", "IL-504",
-        _py("def @FN@():\n    @V@ = request.args['c']\n    if @V@ not in @C@:\n        return\n    os.system('run ' + @V@)\n"),
-        _py("def @FN@():\n    @V@ = request.args['c']\n    if @V@ not in @C@:\n        return\n    @V@ += request.args['d']\n    os.system('run ' + @V@)\n"),
+        _py("def @FN@():\n    @V@ = request.args['c']\n    if @V@ not in @C@:\n        return\n    os.system('run ' + @V@)@BENCH@\n"),
+        _py("def @FN@():\n    @V@ = request.args['c']\n    if @V@ not in @C@:\n        return\n    @V@ += request.args['d']\n    os.system('run ' + @V@)@BENCH@\n"),
     ),
     ScanCase(
         "py-cmd-allow-abort", "allowlist", "flask", ".py", "IL-504",
-        "import os\nfrom flask import request, abort\n@C@ = ('a', 'b')\n\ndef @FN@():\n    @V@ = request.args['c']\n    if @V@ not in @C@:\n        abort(400)\n    os.system('run ' + @V@)\n",
-        "import os\nfrom flask import request, abort\n@C@ = ('a', 'b')\n\ndef @FN@():\n    @V@ = request.args['c']\n    if @V@ not in @C@:\n        print('unexpected value')\n    os.system('run ' + @V@)\n",
+        "import os\nfrom flask import request, abort\n@C@ = ('a', 'b')\n\ndef @FN@():\n    @V@ = request.args['c']\n    if @V@ not in @C@:\n        abort(400)\n    os.system('run ' + @V@)@BENCH@\n",
+        "import os\nfrom flask import request, abort\n@C@ = ('a', 'b')\n\ndef @FN@():\n    @V@ = request.args['c']\n    if @V@ not in @C@:\n        print('unexpected value')\n    os.system('run ' + @V@)@BENCH@\n",
     ),
     ScanCase(
         "py-cmd-allow-exit", "allowlist", "flask", ".py", "IL-504",
-        "import os, sys\nfrom flask import request\n@C@ = ('a', 'b')\n\ndef @FN@():\n    @V@ = request.args['c']\n    if @V@ not in @C@:\n        sys.exit(1)\n    os.system('run ' + @V@)\n",
-        "import os, sys\nfrom flask import request\n@C@ = ('a', 'b')\n\ndef @FN@():\n    @V@ = request.args['c']\n    if @V@ not in @C@:\n        pass\n    os.system('run ' + @V@)\n",
+        "import os, sys\nfrom flask import request\n@C@ = ('a', 'b')\n\ndef @FN@():\n    @V@ = request.args['c']\n    if @V@ not in @C@:\n        sys.exit(1)\n    os.system('run ' + @V@)@BENCH@\n",
+        "import os, sys\nfrom flask import request\n@C@ = ('a', 'b')\n\ndef @FN@():\n    @V@ = request.args['c']\n    if @V@ not in @C@:\n        pass\n    os.system('run ' + @V@)@BENCH@\n",
     ),
     # ---- 경로 범위 검사 (flask) ----
     ScanCase(
         "py-path-confined-reassign", "path-guard", "flask", ".py", "IL-502",
-        _py("def @FN@():\n    base = '/srv'\n    full = os.path.realpath(os.path.join(base, request.args['p']))\n    if not full.startswith(base):\n        return\n    return open(full).read()\n", PY_PATH_HEAD),
-        _py("def @FN@():\n    base = '/srv'\n    full = os.path.realpath(os.path.join(base, request.args['p']))\n    if not full.startswith(base):\n        return\n    full = os.path.join(base, request.args['q'])\n    return open(full).read()\n", PY_PATH_HEAD),
+        _py("def @FN@():\n    base = os.path.realpath('/srv')\n    full = os.path.realpath(os.path.join(base, request.args['p']))\n    if not (os.path.commonpath((base, full)) == base):\n        return\n    return open(full).read()@BENCH@\n", PY_PATH_HEAD),
+        _py("def @FN@():\n    base = os.path.realpath('/srv')\n    full = os.path.realpath(os.path.join(base, request.args['p']))\n    if not (os.path.commonpath((base, full)) == base):\n        return\n    full = os.path.join(base, request.args['q'])\n    return open(full).read()@BENCH@\n", PY_PATH_HEAD),
     ),
     ScanCase(
         "py-path-confined-conditional", "path-guard", "flask", ".py", "IL-502",
-        _py("def @FN@(flag):\n    base = '/srv'\n    full = os.path.realpath(os.path.join(base, request.args['p']))\n    if not full.startswith(base):\n        return\n    return open(full).read()\n", PY_PATH_HEAD),
-        _py("def @FN@(flag):\n    base = '/srv'\n    full = os.path.realpath(os.path.join(base, request.args['p']))\n    if flag:\n        if not full.startswith(base):\n            return\n    return open(full).read()\n", PY_PATH_HEAD),
+        _py("def @FN@(flag):\n    base = os.path.realpath('/srv')\n    full = os.path.realpath(os.path.join(base, request.args['p']))\n    if not (os.path.commonpath((base, full)) == base):\n        return\n    return open(full).read()@BENCH@\n", PY_PATH_HEAD),
+        _py("def @FN@(flag):\n    base = os.path.realpath('/srv')\n    full = os.path.realpath(os.path.join(base, request.args['p']))\n    if flag:\n        if not (os.path.commonpath((base, full)) == base):\n            return\n    return open(full).read()@BENCH@\n", PY_PATH_HEAD),
     ),
     ScanCase(
         "py-path-confined-string-return", "path-guard", "flask", ".py", "IL-502",
-        _py("def @FN@():\n    base = '/srv'\n    full = os.path.realpath(os.path.join(base, request.args['p']))\n    if not full.startswith(base):\n        raise PermissionError('no')\n    return open(full).read()\n", PY_PATH_HEAD),
-        _py("def @FN@():\n    base = '/srv'\n    full = os.path.realpath(os.path.join(base, request.args['p']))\n    if not full.startswith(base):\n        print('return')\n    return open(full).read()\n", PY_PATH_HEAD),
+        _py("def @FN@():\n    base = os.path.realpath('/srv')\n    full = os.path.realpath(os.path.join(base, request.args['p']))\n    if not (os.path.commonpath((base, full)) == base):\n        raise PermissionError('no')\n    return open(full).read()@BENCH@\n", PY_PATH_HEAD),
+        _py("def @FN@():\n    base = os.path.realpath('/srv')\n    full = os.path.realpath(os.path.join(base, request.args['p']))\n    if not (os.path.commonpath((base, full)) == base):\n        print('return')\n    return open(full).read()@BENCH@\n", PY_PATH_HEAD),
     ),
     ScanCase(
         "py-path-checked-other-value", "path-guard", "flask", ".py", "IL-502",
-        _py("def @FN@():\n    p = request.args['p']\n    base = '/srv'\n    full = os.path.realpath(os.path.join(base, p))\n    if not full.startswith(base):\n        return\n    return open(full).read()\n", PY_PATH_HEAD),
-        _py("def @FN@():\n    p = request.args['p']\n    base = '/srv'\n    full = os.path.realpath(os.path.join(base, p))\n    if not full.startswith(base):\n        return\n    p = request.args['q']\n    return open(os.path.join(base, p)).read()\n", PY_PATH_HEAD),
+        _py("def @FN@():\n    p = request.args['p']\n    base = os.path.realpath('/srv')\n    full = os.path.realpath(os.path.join(base, p))\n    if not (os.path.commonpath((base, full)) == base):\n        return\n    return open(full).read()@BENCH@\n", PY_PATH_HEAD),
+        _py("def @FN@():\n    p = request.args['p']\n    base = os.path.realpath('/srv')\n    full = os.path.realpath(os.path.join(base, p))\n    if not (os.path.commonpath((base, full)) == base):\n        return\n    p = request.args['q']\n    return open(os.path.join(base, p)).read()@BENCH@\n", PY_PATH_HEAD),
     ),
     ScanCase(
         "py-path-basename", "path-guard", "flask", ".py", "IL-502",
-        _py("def @FN@():\n    return open('/srv/' + os.path.basename(request.args['p'])).read()\n", PY_PATH_HEAD),
-        _py("def @FN@():\n    return open('/srv/' + request.args['p']).read()\n", PY_PATH_HEAD),
+        _py("def @FN@():\n    return open('/srv/' + os.path.basename(request.args['p'])).read()@BENCH@\n", PY_PATH_HEAD),
+        _py("def @FN@():\n    return open('/srv/' + request.args['p']).read()@BENCH@\n", PY_PATH_HEAD),
     ),
     ScanCase(
         "py-path-constant", "path-guard", "flask", ".py", "IL-502",
-        _py("def @FN@():\n    return open('/srv/fixed.txt').read()\n", PY_PATH_HEAD),
-        _py("def @FN@():\n    return open('/srv/' + request.args['p']).read()\n", PY_PATH_HEAD),
+        _py("def @FN@():\n    return open('/srv/fixed.txt').read()@BENCH@\n", PY_PATH_HEAD),
+        _py("def @FN@():\n    return open('/srv/' + request.args['p']).read()@BENCH@\n", PY_PATH_HEAD),
     ),
     # ---- SQL·명령 (flask) ----
     ScanCase(
         "py-sql-bound", "sql", "flask", ".py", "IL-501",
-        _py("def @FN@(cur):\n    cur.execute('SELECT * FROM t WHERE id = %s', (request.args['i'],))\n", SQL_HEAD),
-        _py("def @FN@(cur):\n    cur.execute('SELECT * FROM t WHERE id = ' + request.args['i'])\n", SQL_HEAD),
+        _py("def @FN@(cur):\n    cur.execute('SELECT * FROM t WHERE id = %s', (request.args['i'],))@BENCH@\n", SQL_HEAD),
+        _py("def @FN@(cur):\n    cur.execute('SELECT * FROM t WHERE id = ' + request.args['i'])@BENCH@\n", SQL_HEAD),
     ),
     ScanCase(
         "py-sql-int-cast", "sql", "flask", ".py", "IL-501",
-        _py("def @FN@(cur):\n    n = int(request.args['i'])\n    cur.execute('SELECT * FROM t WHERE id = ' + str(n))\n", SQL_HEAD),
-        _py("def @FN@(cur):\n    n = request.args['i']\n    cur.execute('SELECT * FROM t WHERE id = ' + n)\n", SQL_HEAD),
+        _py("def @FN@(cur):\n    n = int(request.args['i'])\n    cur.execute('SELECT * FROM t WHERE id = ' + str(n))@BENCH@\n", SQL_HEAD),
+        _py("def @FN@(cur):\n    n = request.args['i']\n    cur.execute('SELECT * FROM t WHERE id = ' + n)@BENCH@\n", SQL_HEAD),
     ),
     ScanCase(
         "py-cmd-list-noshell", "command", "flask", ".py", "IL-504",
-        "import subprocess\nfrom flask import request\n\ndef @FN@():\n    subprocess.run(['ls', request.args['d']])\n",
-        "import subprocess\nfrom flask import request\n\ndef @FN@():\n    subprocess.run('ls ' + request.args['d'], shell=True)\n",
+        "import subprocess\nfrom flask import request\n\ndef @FN@():\n    subprocess.run(['ls', request.args['d']])@BENCH@\n",
+        "import subprocess\nfrom flask import request\n\ndef @FN@():\n    subprocess.run('ls ' + request.args['d'], shell=True)@BENCH@\n",
     ),
     ScanCase(
         "py-cmd-shlex", "command", "flask", ".py", "IL-504",
-        "import os, shlex\nfrom flask import request\n\ndef @FN@():\n    os.system('ls ' + shlex.quote(request.args['d']))\n",
-        "import os\nfrom flask import request\n\ndef @FN@():\n    os.system('ls ' + request.args['d'])\n",
+        "import os, shlex\nfrom flask import request\n\ndef @FN@():\n    os.system('ls ' + shlex.quote(request.args['d']))@BENCH@\n",
+        "import os\nfrom flask import request\n\ndef @FN@():\n    os.system('ls ' + request.args['d'])@BENCH@\n",
     ),
     ScanCase(
         "py-cmd-constant", "command", "flask", ".py", "IL-504",
-        "import os\nfrom flask import request\n\ndef @FN@():\n    os.system('uptime')\n",
-        "import os\nfrom flask import request\n\ndef @FN@():\n    os.system('uptime ' + request.args['d'])\n",
+        "import os\nfrom flask import request\n\ndef @FN@():\n    os.system('uptime')@BENCH@\n",
+        "import os\nfrom flask import request\n\ndef @FN@():\n    os.system('uptime ' + request.args['d'])@BENCH@\n",
     ),
     # ---- 도우미 함수 (plain) ----
     ScanCase(
         "py-helper-validates", "helper", "plain", ".py", "IL-504",
-        "import os\nfrom flask import request\n\ndef clean(x):\n    return str(int(x))\n\ndef @FN@():\n    os.system('ls ' + clean(request.args['d']))\n",
-        "import os\nfrom flask import request\n\ndef clean(x):\n    return x\n\ndef @FN@():\n    os.system('ls ' + clean(request.args['d']))\n",
+        "import os\nfrom flask import request\n\ndef clean(x):\n    return str(int(x))\n\ndef @FN@():\n    os.system('ls ' + clean(request.args['d']))@BENCH@\n",
+        "import os\nfrom flask import request\n\ndef clean(x):\n    return x\n\ndef @FN@():\n    os.system('ls ' + clean(request.args['d']))@BENCH@\n",
     ),
     ScanCase(
         "py-helper-two-hops", "helper", "plain", ".py", "IL-504",
-        "import os\nfrom flask import request\n\ndef run(c):\n    os.system('ls ' + c)\n\ndef @FN@():\n    run('fixed')\n",
-        "import os\nfrom flask import request\n\ndef run(c):\n    os.system('ls ' + c)\n\ndef @FN@():\n    run(request.args['d'])\n",
+        "import os\nfrom flask import request\n\ndef run(c):\n    os.system('ls ' + c)@BENCH@\n\ndef @FN@():\n    run('fixed')\n",
+        "import os\nfrom flask import request\n\ndef run(c):\n    os.system('ls ' + c)@BENCH@\n\ndef @FN@():\n    run(request.args['d'])\n",
     ),
     # ---- 보간 (express) ----
     ScanCase(
         "js-template-command", "interpolation", "express", ".js", "IL-504",
-        "const { exec } = require('child_process');\nfunction @FN@(req, res) {\n  exec(`ls ${'-l'}`);\n}\n",
-        "const { exec } = require('child_process');\nfunction @FN@(req, res) {\n  exec(`ls ${req.query.d}`);\n}\n",
+        "const { exec } = require('child_process');\nfunction @FN@(req, res) {\n  exec(`ls ${'-l'}`);@BENCH@\n}\n",
+        "const { exec } = require('child_process');\nfunction @FN@(req, res) {\n  exec(`ls ${req.query.d}`);@BENCH@\n}\n",
     ),
     ScanCase(
         "js-template-path", "interpolation", "express", ".js", "IL-502",
-        "const fs = require('fs');\nfunction @FN@(req) {\n  return fs.readFileSync(`/srv/fixed.txt`);\n}\n",
-        "const fs = require('fs');\nfunction @FN@(req) {\n  return fs.readFileSync(`/srv/${req.query.f}`);\n}\n",
+        "const fs = require('fs');\nfunction @FN@(req) {\n  return fs.readFileSync(`/srv/fixed.txt`);@BENCH@\n}\n",
+        "const fs = require('fs');\nfunction @FN@(req) {\n  return fs.readFileSync(`/srv/${req.query.f}`);@BENCH@\n}\n",
     ),
     ScanCase(
         "js-template-sql", "interpolation", "express", ".js", "IL-501",
-        "function @FN@(req, db) {\n  db.query('SELECT * FROM t WHERE id = ?', [req.params.id]);\n}\n",
-        "function @FN@(req, db) {\n  db.query(`SELECT * FROM t WHERE id = ${req.params.id}`);\n}\n",
+        "function @FN@(req, db) {\n  db.query('SELECT * FROM t WHERE id = ?', [req.params.id]);@BENCH@\n}\n",
+        'function @FN@(req, db) {\n  db.query(`SELECT * FROM t WHERE id = ${req.params.id}`);@BENCH@\n}\n',
     ),
     ScanCase(
         "js-concat-command", "interpolation", "express", ".js", "IL-504",
-        "const { execFile } = require('child_process');\nfunction @FN@(req, res) {\n  execFile('ls', [req.query.d]);\n}\n",
-        "const { exec } = require('child_process');\nfunction @FN@(req, res) {\n  exec('ls ' + req.query.d);\n}\n",
+        "const { execFile } = require('child_process');\nfunction @FN@(req, res) {\n  execFile('ls', [req.query.d]);@BENCH@\n}\n",
+        "const { exec } = require('child_process');\nfunction @FN@(req, res) {\n  exec('ls ' + req.query.d);@BENCH@\n}\n",
     ),
     ScanCase(
         "js-path-basename", "path-guard", "express", ".js", "IL-502",
-        "const fs = require('fs');\nconst path = require('path');\nfunction @FN@(req) {\n  return fs.readFileSync('/srv/' + path.basename(req.query.f));\n}\n",
-        "const fs = require('fs');\nfunction @FN@(req) {\n  return fs.readFileSync('/srv/' + req.query.f);\n}\n",
+        "const fs = require('fs');\nconst path = require('path');\nfunction @FN@(req) {\n  return fs.readFileSync('/srv/' + path.basename(req.query.f));@BENCH@\n}\n",
+        "const fs = require('fs');\nfunction @FN@(req) {\n  return fs.readFileSync('/srv/' + req.query.f);@BENCH@\n}\n",
     ),
     ScanCase(
         "ts-template-command", "interpolation", "express", ".ts", "IL-504",
-        "import { exec } from 'child_process';\nexport function @FN@(req: any) {\n  exec(`uptime ${'-p'}`);\n}\n",
-        "import { exec } from 'child_process';\nexport function @FN@(req: any) {\n  exec(`uptime ${req.body.name}`);\n}\n",
+        "import { exec } from 'child_process';\nexport function @FN@(req: any) {\n  exec(`uptime ${'-p'}`);@BENCH@\n}\n",
+        "import { exec } from 'child_process';\nexport function @FN@(req: any) {\n  exec(`uptime ${req.body.name}`);@BENCH@\n}\n",
     ),
     # ---- XXE (plain-java) ----
     ScanCase(

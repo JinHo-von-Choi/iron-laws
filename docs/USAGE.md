@@ -56,8 +56,16 @@ stage: launch
 iron-laws baseline create .                              # 지금 있는 지적을 기준선으로 기록
 iron-laws check . --baseline .iron-laws-baseline.json    # 기준선 이후 새로 생긴 지적만 판정
 iron-laws check . --changed-since origin/main            # 바뀐 파일의 지적만 표시
+iron-laws audit . --impact-since origin/main --format json # 변경과 Java 역참조 범위
+iron-laws check . --cache-dir ~/.cache/iron-laws           # 파일 단위 구조 규칙 재사용
 iron-laws feedback add IL-501 src/a.py:3 --verdict false-positive --minutes 10   # '확인 필요' 지적을 검토한 결과 기록
 ```
+
+`--impact-since`는 기존·신규 Java 선언과 참조를 비교해 삭제·이름 변경의 영향도 표시합니다. 매퍼·정책·빌드 파일 변경이나 미해석 런타임 연결은 전체 검토가 필요한 사유로 표시합니다. JSON의 `metadata.impact`에서 기준 커밋, 후보 HEAD, 변경·영향 경로를 확인할 수 있습니다. 차단 여부에는 전체 지적을 사용합니다. `--changed-since`와 함께 지정할 수 없습니다.
+
+`--cache-dir`는 `ARC-201`·`ARC-202`의 파일 단위 결과를 명시적으로 지정한 저장소 밖의 개인 디렉터리에 저장합니다. 소스 내용, 적용 설정, 엔진과 파서가 같은 항목만 재사용합니다. 지적 메시지와 위치만 저장하고 원본 코드 줄은 현재 소스에서 다시 구성합니다. `metadata.incremental`에 적중·재계산 수가 나옵니다.
+
+같은 체크아웃을 반복해서 점검하는 도구는 `iron-laws audit . --format json --batch`를 실행하고 표준 입력에 `scan`을 한 줄씩 보냅니다. 요청마다 현재 소스·설정·Git 기준을 읽고, 표준 출력에 `exit_code`와 `report`가 담긴 JSON 객체를 한 줄로 돌려줍니다. 프로세스는 소스 바이트가 일치하는 파일의 디코딩 결과와 일부 구문 분석 중간 결과를 재사용합니다. 소스 캐시에는 최대 4,096개 파일, 원본 바이트 합계 128KiB를 보관합니다. `--cache-dir`를 함께 지정하면 현재 설정에서 `ARC-201`·`ARC-202`의 지적이 없었던 결과도 메모리에서 재사용할 수 있습니다. 설정을 읽지 못하거나 요청 형식이 틀리면 `exit_code`는 2, `report`는 `null`입니다. 입력이 끝나면 받은 요청 중 가장 높은 종료코드로 종료합니다. 엔진이나 파서를 갱신한 뒤에는 배치 프로세스를 다시 시작하십시오.
 
 기준선에는 그때의 점검 비용(시간, 초당 파일 수)도 남습니다. 기준선 이후 점검이 2배 넘게 느려지면 비율로 알려 줍니다. 절대 시간은 장비마다 달라서 같은 장비, 같은 작업 프로세스 수에서만 비교하십시오.
 

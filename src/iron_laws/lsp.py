@@ -61,7 +61,14 @@ def diagnostics_for(uri: str, text: str) -> list[dict[str, Any]]:
             "code": v.rule_id,
             "source": "iron-laws",
             "message": f"{prefix}{v.message}" + (f"\n고치는 방법: {v.how_to_fix}" if v.how_to_fix else ""),
+            "data": {"finding_id": v.finding_id, "fingerprint": v.fingerprint, "scope": "file", "evidence": [step.model_dump(mode="json") for step in v.evidence]},
         })
+    for diagnostic in report.diagnostics:
+        if diagnostic.kind not in {"parse", "rule_error", "analysis_limit", "coverage", "read"}:
+            continue
+        pos = {"line": max(0, (diagnostic.line or 1) - 1), "character": 0}
+        found.append({"range": {"start": pos, "end": pos}, "severity": 1 if diagnostic.severity == "error" else 2,
+                      "code": diagnostic.kind, "source": "iron-laws", "message": diagnostic.message, "data": {"scope": "file"}})
     return found
 
 
@@ -69,6 +76,7 @@ def serve(stdin: BinaryIO | None = None, stdout: BinaryIO | None = None) -> int:
     reader = stdin or sys.stdin.buffer
     writer = stdout or sys.stdout.buffer
     documents: dict[str, str] = {}
+    diagnostics: dict[str, tuple[str, list[dict[str, Any]]]] = {}
     shutting_down = False
     while True:
         message = _read_message(reader)
@@ -95,10 +103,14 @@ def serve(stdin: BinaryIO | None = None, stdout: BinaryIO | None = None) -> int:
             elif method == "textDocument/didSave" and params.get("text") is not None:
                 documents[uri] = params["text"]
             if uri in documents:
-                _write_message(writer, {"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {"uri": uri, "diagnostics": diagnostics_for(uri, documents[uri])}})
+                text = documents[uri]
+                if uri not in diagnostics or diagnostics[uri][0] != text:
+                    diagnostics[uri] = (text, diagnostics_for(uri, text))
+                _write_message(writer, {"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {"uri": uri, "diagnostics": diagnostics[uri][1]}})
         elif method == "textDocument/didClose":
             uri = (params.get("textDocument") or {}).get("uri", "")
             documents.pop(uri, None)
+            diagnostics.pop(uri, None)
             _write_message(writer, {"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {"uri": uri, "diagnostics": []}})
         elif msg_id is not None:
             _write_message(writer, {"jsonrpc": "2.0", "id": msg_id, "error": {"code": -32601, "message": f"지원하지 않는 요청: {method}"}})

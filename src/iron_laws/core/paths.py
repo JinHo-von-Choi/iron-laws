@@ -5,6 +5,7 @@
 """
 
 import fnmatch
+import os
 import re
 from pathlib import Path
 
@@ -21,6 +22,7 @@ TEST_FILE_PATTERNS = (
     "*.test.*",
     "*.spec.*",
 )
+_TEST_FILENAMES = re.compile("|".join(fnmatch.translate(os.path.normcase(pattern)) for pattern in TEST_FILE_PATTERNS))
 
 
 class OutsideRootError(ValueError):
@@ -40,7 +42,7 @@ def resolve_within(root: Path, path: Path | str) -> Path:
 def is_test_path(rel_path: Path) -> bool:
     if any(part in TEST_DIR_NAMES for part in rel_path.parts[:-1]):
         return True
-    return any(fnmatch.fnmatch(rel_path.name, pat) for pat in TEST_FILE_PATTERNS)
+    return _TEST_FILENAMES.match(os.path.normcase(rel_path.name)) is not None
 
 # 라이브러리 배포 파일 이름. 기본 제외(*.min.js)와 같은 경로 규칙이라 내용은 보지 않는다(저작권 머리말은 일반 파일에도 흔하다).
 # 알려진 라이브러리 이름 뒤에 점으로 이은 플러그인 이름·버전·min만 오는 것(jquery-3.7.1.min.js, jquery.form.js), 이름에 버전을 붙인 배포 파일(wysihtml5-0.3.0.js),

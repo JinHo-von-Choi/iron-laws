@@ -9,7 +9,7 @@ SI 감리에서 자주 지적되는 항목을 정리한 소스코드 보안·품
 import sys
 from importlib import import_module
 
-__version__ = "1.15.0"
+__version__ = "1.15.1"
 __author__ = "최진호"
 
 __all__ = [

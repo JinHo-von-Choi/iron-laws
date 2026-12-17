@@ -34,3 +34,15 @@ def test_trend_records_and_reports_worsening(tmp_path: Path):
     rows = [json.loads(line) for line in (tmp_path / ".iron-laws-health.jsonl").read_text(encoding="utf-8").splitlines()]
     assert len(rows) == 2 and rows[1]["findings"].get("STANDARD") == 1
     assert "app/" not in (tmp_path / ".iron-laws-health.jsonl").read_text(encoding="utf-8")  # 경로를 기록하지 않는다
+
+
+def test_trend_does_not_append_through_a_symlinked_history_file(tmp_path: Path):
+    project = tmp_path / "repo"
+    (project / "app").mkdir(parents=True)
+    (project / "app" / "main.py").write_text("def ok():\n    return 1\n", encoding="utf-8")
+    outside = tmp_path / "bashrc"
+    outside.write_text("# 저장소 밖 파일\n", encoding="utf-8")
+    (project / ".iron-laws-health.jsonl").symlink_to(outside)  # 저장소에 커밋된 링크
+    result = runner.invoke(app, ["architecture", str(project), "--trend"])
+    assert result.exit_code == 2
+    assert outside.read_text(encoding="utf-8") == "# 저장소 밖 파일\n"  # 링크가 가리키는 파일에 덧붙이지 않는다

@@ -55,7 +55,11 @@ def architecture_command(
             from iron_laws.architecture import trend as health
             from iron_laws.core.scanner import AuditScanner
 
-            text += "\n\n" + health.markdown(path.resolve() if path.is_dir() else path.resolve().parent, data, AuditScanner(path, config=loaded).scan())
+            try:
+                text += "\n\n" + health.markdown(path.resolve() if path.is_dir() else path.resolve().parent, data, AuditScanner(path, config=loaded).scan())
+            except OSError as e:
+                err.print(f"[bold red]추이 기록 오류: {escape(str(e))}[/bold red]")
+                raise typer.Exit(2) from e
     if previous is not None:
         text += "\n\n## 이전 진단과 비교\n\n" + "\n".join(diagnose.compare(previous, data)) if fmt == "markdown" else ""
     _write_or_print(text, output, "구조 진단")

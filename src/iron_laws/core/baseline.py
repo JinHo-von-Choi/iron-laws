@@ -155,13 +155,14 @@ def apply_baseline(
     baseline: Baseline,
     current_versions: dict[str, int],
     scanned_paths: set[str],
-    existing_paths: set[str],
+    existing_paths: set[str] | None,
 ) -> BaselineOutcome:
     """전체 지적 집합에서 기준선과 일대일로 대응시키고 각 지적에 상태를 붙인다. 표시 범위를 줄이는 일은 이 뒤에 한다.
 
     - 같은 지문은 먼저 일대일로 맺는다.
     - 지문이 달라졌어도 같은 파일에서 규칙 의미(version)만 바뀐 지적은 재검토 대상이다.
     - 파일 이동은 기준선의 옛 경로가 디스크에서 사라진 경우에만 인정한다. 원본이 남아 있는 복제본은 새 지적이다.
+      디스크에 있는 경로를 알 수 없으면(existing_paths가 None) 이동을 인정하지 않는다.
     - 대응이 모호하면 승인을 승계하지 않는다.
     - 파일을 읽지 못했거나 없어진 경우는 해소가 아니라 미확인이다.
     """
@@ -199,7 +200,7 @@ def apply_baseline(
     for v in still:
         groups.setdefault(loose_key(v.rule_id, v.scope_name, shape_of(v)), []).append(v)
     for loose, vs in groups.items():
-        moved = entries_with(loose, lambda e: e.path not in existing_paths)
+        moved = [] if existing_paths is None else entries_with(loose, lambda e: e.path not in existing_paths)
         if len(vs) == 1 and len(moved) == 1:
             consumed.add(moved[0].fingerprint)
             vs[0].baseline_status = BaselineStatus.EXISTING if moved[0].rule_version == vs[0].rule_version else BaselineStatus.REVIEW

@@ -10,7 +10,7 @@ import fnmatch
 import os
 import re
 from collections import OrderedDict
-from collections.abc import Generator
+from collections.abc import Generator, Iterable
 from copy import copy
 from functools import lru_cache
 from pathlib import Path
@@ -135,6 +135,20 @@ class ScanFileReader:
             # 파일 하나를 점검할 때 프로젝트 안의 위치(single_file_rel)를 알면 그 경로로 판정한다(시험 파일 판정, 제외 패턴, 기준선 지문)
             return getattr(self, "single_file_rel", None) or Path(path.name)
         return path.relative_to(self.root_path)
+
+    def _paths_on_disk(self, candidates: Iterable[str]) -> set[str] | None:
+        """기준선·승인 항목의 옛 경로가 지금 디스크에 있는지 대조할 때 쓰는 경로 집합. 폴더를 점검하면 훑은 파일 목록이다.
+        파일 하나를 점검하면 훑은 목록이 없다. 그래서 프로젝트 루트를 알 때(single_file_rel)는 항목 경로를 디스크에서 직접 확인하고,
+        루트를 모르면 None을 돌려줘 파일 이동으로 승인을 잇지 않게 한다."""
+        if not self._root_is_file:
+            return set(self._all_paths)
+        rel = getattr(self, "single_file_rel", None)
+        if rel is None or self.root_path.parts[-len(rel.parts):] != rel.parts:
+            return None
+        project = self.root_path.parents[len(rel.parts) - 1]
+        found = {c for c in candidates if os.path.lexists(project / c)}
+        found.add(rel.as_posix())
+        return found
 
     def _matching_exclude(self, path: Path) -> str | None:
         return self._relative_exclude(self._relative(path), tuple(self.config.excludes))

@@ -111,12 +111,13 @@ class ScanEvidenceBuilder:
 
     def _apply_approvals(self, violations: list[Violation], sources: list[SourceFile]) -> None:
         assert self.approvals is not None
+        approved_paths = (a.record.finding.path for a in self.approvals.approvals() if a.record.finding is not None)
         self.approval_rows = evaluate_approvals(
             self.approvals,
             violations,
             self._approval_policy(),
             {r.rule_id: r.version for r in self.rules},
-            ScanScope(scanned={s.path.as_posix() for s in sources}, existing=set(self._all_paths), changed=self.changed_files),
+            ScanScope(scanned={s.path.as_posix() for s in sources}, existing=self._paths_on_disk(approved_paths), changed=self.changed_files),
         )
         by_fp = {v.fingerprint: v for v in violations}
         label = {"valid": "approved", "needs_review": "needs_review", "revoked": "revoked", "invalid": "invalid"}

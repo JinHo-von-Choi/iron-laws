@@ -375,6 +375,23 @@ def test_clone_into_another_file_leaves_the_original_approval_and_flags_the_copy
     assert scanner.approval_rows[0].approval.id == approval_id
 
 
+def test_copy_checked_alone_does_not_take_the_original_approval(tmp_path: Path):
+    project = make(tmp_path / "proj")
+    store = tmp_path / "s.jsonl"
+    approve(project, store)
+    (project / "copy.py").write_text(BASE["app.py"])
+
+    def copy_status(single_file_rel: Path | None) -> list[str]:
+        scanner = AuditScanner(project / "copy.py", approvals=ApprovalStore(store))
+        scanner.single_file_rel = single_file_rel  # 에이전트 훅은 프로젝트 루트 기준 경로를 정한다
+        return [v.approval_status for v in scanner.scan().violations if v.rule_id == "IL-504"]
+
+    assert copy_status(None) == ["none"]  # 파일 하나만 점검하면 원본이 남았는지 모르므로 이동으로 보지 않는다
+    assert copy_status(Path("copy.py")) == ["none"]  # 원본 app.py가 남아 있으니 복제본이다
+    (project / "app.py").unlink()
+    assert copy_status(Path("copy.py")) == ["approved"]  # 원본이 없어졌으면 옮긴 것으로 보고 승인을 잇는다
+
+
 def test_moving_the_file_carries_the_approval_only_when_the_old_path_is_gone(tmp_path: Path):
     project = make(tmp_path / "proj")
     store = tmp_path / "s.jsonl"

@@ -415,7 +415,7 @@ class ScanScope:
     """승인을 판단할 때 쓰는 이번 점검의 파일 범위"""
 
     scanned: set[str]  # 이번에 점검한 파일
-    existing: set[str]  # 디스크에 있는 파일(점검 제외 포함)
+    existing: set[str] | None  # 디스크에 있는 파일(점검 제외 포함). None이면 알 수 없어 파일 이동으로 승인을 잇지 않는다
     changed: set[str] | None = None  # 이번 변경에 포함된 파일. None이면 범위를 좁히지 않았다
 
 

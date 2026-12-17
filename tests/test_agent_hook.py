@@ -186,6 +186,17 @@ def test_existing_findings_in_baseline_do_not_block(tmp_path: Path):
     assert result.exit_code == 2 and "app/main.py:8" in result.stderr  # 새로 생긴 지적만 알린다
 
 
+def test_copied_baseline_finding_in_another_file_blocks(tmp_path: Path):
+    (tmp_path / "app").mkdir()
+    (tmp_path / "app" / "main.py").write_text(RISKY, encoding="utf-8")
+    assert runner.invoke(app, ["baseline", "create", str(tmp_path), "-o", str(tmp_path / ".iron-laws-baseline.json")]).exit_code == 0
+    (tmp_path / "app" / "copy.py").write_text(RISKY, encoding="utf-8")  # 원본이 남아 있으니 옮긴 것이 아니라 복제본이다
+    result = _run("claude-code", {"hook_event_name": "PostToolUse", "cwd": str(tmp_path), "tool_input": {"file_path": "app/copy.py"}})
+    assert result.exit_code == 2 and "app/copy.py:5" in result.stderr
+    (tmp_path / "app" / "main.py").unlink()  # 원본을 지우면 옮긴 것으로 보고 기준선 승인을 잇는다
+    assert _run("claude-code", {"hook_event_name": "PostToolUse", "cwd": str(tmp_path), "tool_input": {"file_path": "app/copy.py"}}).exit_code == 0
+
+
 HELPER = "def normalize_phone(raw):\n    digits = ''.join(ch for ch in raw if ch.isdigit())\n    if digits.startswith('82'):\n        digits = '0' + digits[2:]\n    if len(digits) == 11:\n        return digits[:3] + '-' + digits[3:7] + '-' + digits[7:]\n    if len(digits) == 10:\n        return digits[:3] + '-' + digits[3:6] + '-' + digits[6:]\n    return digits\n"
 
 

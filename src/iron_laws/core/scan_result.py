@@ -75,7 +75,7 @@ class ScanResultBuilder:
                 self.baseline,
                 {r.rule_id: r.version for r in self.rules},
                 {s.path.as_posix() for s in sources},
-                set(self._all_paths),
+                self._paths_on_disk(e.path for e in self.baseline.entries),
             )
             self._diagnostics.extend(outcome.diagnostics)
             self._note_cost_regression(self.baseline)

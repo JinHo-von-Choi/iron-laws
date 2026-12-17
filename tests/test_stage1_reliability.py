@@ -98,6 +98,15 @@ def test_clone_does_not_inherit_approval_while_original_remains(tmp_path: Path):
     assert status == {"a.py": "existing", "clone.py": "new"}
 
 
+def test_clone_checked_alone_is_new_while_original_remains(tmp_path: Path):
+    (tmp_path / "pkg").mkdir()
+    (tmp_path / "pkg" / "a.py").write_text(HANDLER)
+    base = baseline_for(tmp_path)
+    (tmp_path / "pkg" / "clone.py").write_text(HANDLER)
+    report = AuditScanner(tmp_path / "pkg" / "clone.py", baseline=load_baseline(base)).scan()  # 파일 하나만 점검하면 프로젝트의 다른 파일을 모른다
+    assert [v.baseline_status.value for v in report.violations if v.rule_id == "IL-504"] == ["new"]
+
+
 def test_clone_is_new_even_when_original_is_outside_the_changed_view(tmp_path: Path):
     git(tmp_path, "init", "-q")
     (tmp_path / "a.py").write_text(HANDLER)

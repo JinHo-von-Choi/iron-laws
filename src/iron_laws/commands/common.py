@@ -290,13 +290,12 @@ def _trusted_inputs(inputs: ScanRequest) -> TrustedRef:
         if value is not None:
             setattr(inputs, name, trusted.policy_file(value, label))
     err.print(f"[dim]기준 ref {escape(inputs.trusted_ref)}의 정책으로 점검합니다.[/dim]")
-    for note in trusted.notes:
-        err.print(f"[yellow]- {escape(display_text(note))}[/yellow]")
     return trusted
 
 
 def _build_scanner(inputs: ScanRequest) -> AuditScanner:
     """명령행 입력으로 점검기를 만든다. 설정·입력 오류는 종료코드 2로 끝낸다."""
+    trusted: TrustedRef | None = None
     try:
         if inputs.impact_since and inputs.changed_since:
             raise ConfigError("--impact-since와 --changed-since를 함께 지정할 수 없습니다")
@@ -340,10 +339,14 @@ def _build_scanner(inputs: ScanRequest) -> AuditScanner:
             if not (inputs.package_index / "manifest.json").is_file():
                 raise ConfigError(f"패키지 색인 폴더에 manifest.json이 없습니다: {inputs.package_index}")
             scanner.config.policies.package_index = str(inputs.package_index)  # 명령행 옵션이 설정 파일보다 우선한다
+            if trusted is not None:
+                trusted.policy_originals.pop("package_index", None)
+                trusted.policy_paths(scanner.config.policies, scanner.root_path)
         if inputs.cache_dir is not None:
             from iron_laws.core.rule_cache import CacheConfig
 
-            scanner.file_cache = CacheConfig.prepare(inputs.cache_dir, inputs.path, scanner.config)
+            stated = trusted.config_for_digest(scanner.config) if trusted is not None else scanner.config  # 기준 ref 사본의 임시 경로로 캐시를 나누지 않는다
+            scanner.file_cache = CacheConfig.prepare(inputs.cache_dir, inputs.path, stated)
         if inputs.impact_since:
             from iron_laws.core.impact import read_impact
 
@@ -351,12 +354,20 @@ def _build_scanner(inputs: ScanRequest) -> AuditScanner:
             base = _git(["rev-parse", "--verify", "--end-of-options", f"{inputs.impact_since}^{{commit}}"], folder).decode("ascii").strip()
             impact_paths = _changed_files(inputs.path, base, include_removed=True)
             scanner.impact_input = read_impact(inputs.path, base, impact_paths)
+        _print_trusted_notes(trusted)
         _warn_stale_index(scanner)
         return scanner
     except ConfigError as e:
+        _print_trusted_notes(trusted)
         label = "입력 오류" if isinstance(e, InputPathError) else "설정 오류"
         err.print(f"[bold red]{label}: {escape(str(e))}[/bold red]")
         raise typer.Exit(2) from e
+
+
+def _print_trusted_notes(trusted: TrustedRef | None) -> None:
+    """기준 ref의 정책으로 바꾼 내용과 적용하지 않은 변경을 표준 오류로 알린다."""
+    for note in trusted.notes if trusted is not None else []:
+        err.print(f"[yellow]- {escape(display_text(note))}[/yellow]")
 
 
 def _warn_stale_index(scanner: AuditScanner) -> None:

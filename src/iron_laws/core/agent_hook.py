@@ -10,6 +10,7 @@
 """
 
 import fnmatch
+import glob
 import hashlib
 import json
 import logging
@@ -462,7 +463,20 @@ def protected_globs(cwd: Path) -> tuple[Path, tuple[str, ...]]:
         policies = (_yaml_mapping(committed if committed is not None else config.read_text(encoding="utf-8", errors="replace")).get("policies")) or {}
     extra = [g for g in policies.get("protected_paths", []) if isinstance(g, str)] if isinstance(policies, dict) else []
     excluded = {g for g in policies.get("protected_paths_exclude", []) if isinstance(g, str)} if isinstance(policies, dict) else set()
-    return root, (*LOCKED_PROTECTED, *[g for g in DEFAULT_PROTECTED if g not in excluded], *extra)
+    return root, (*LOCKED_PROTECTED, *_spec_glob(root, policies), *[g for g in DEFAULT_PROTECTED if g not in excluded], *extra)
+
+
+def _spec_glob(root: Path, policies) -> list[str]:
+    """설정의 사용자 명세 파일(policies.custom_spec). 정제 함수를 더하면 지적이 사라지므로 설정 파일처럼 보호 목록에서 뺄 수 없다.
+    상대 경로는 프로젝트 폴더 기준으로 보고, 프로젝트 밖의 파일이면 빈 목록이다."""
+    spec = policies.get("custom_spec") if isinstance(policies, dict) else None
+    if not isinstance(spec, str) or not spec:
+        return []
+    try:
+        rel = (root / spec).resolve().relative_to(root.resolve()).as_posix()
+    except ValueError:  # iron-laws: ignore[IL-301] 프로젝트 밖의 명세는 에이전트 편집 대상이 아니다
+        return []
+    return [glob.escape(rel)]
 
 
 def is_protected(path: Path, root: Path, globs: tuple[str, ...]) -> bool:

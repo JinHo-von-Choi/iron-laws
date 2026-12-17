@@ -225,9 +225,9 @@ class ScanResultBuilder:
     ) -> dict:
         """이번 실행의 설정·규칙 집합·제외 내역·기준 팩을 담는다."""
         metadata = {
-            "config": self.config.report_dump(),
+            "config": self._stated_config().report_dump(),
             "config_source": self.config_source,
-            "config_hash": hashlib.sha256(self.config.hash_json().encode()).hexdigest()[:16],
+            "config_hash": hashlib.sha256(self._stated_config().hash_json().encode()).hexdigest()[:16],
             "fail_on_source": self.fail_on_source,
             "tool_version": tool_version(),
             "ruleset": self._ruleset_info(),
@@ -266,15 +266,16 @@ class ScanResultBuilder:
             metadata["incremental"] = {"mode": "file_local_rules", "hits": hits, "misses": misses, "rules": sorted(RULES)}
         if self._impact is not None:
             metadata["impact"] = self._impact
+        stated = self._stated_config().policies  # 기준 ref 사본의 임시 경로 대신 설정에 적힌 경로를 쓴다
         eol = getattr(self, "_eol", None)
         if eol is not None and (eol.data is not None or eol.error is not None):
             metadata["eol"] = {
-                "data": eol.data or {"source": self.config.policies.eol_db, "error": eol.error},
+                "data": {**eol.data, "source": stated.eol_db} if eol.data else {"source": stated.eol_db, "error": eol.error},
                 "rows": [r.as_row() for r in eol.rows][:MAX_ROUTE_ROWS],
             }
         if self.config.policies.custom_spec:
             metadata["custom_spec"] = {
-                "path": self.config.policies.custom_spec,
+                "path": stated.custom_spec,
                 "digest": ledger.digests.get("spec", ""),
                 "ledger_include_spec_points": self.config.policies.ledger_include_spec_points,
             }

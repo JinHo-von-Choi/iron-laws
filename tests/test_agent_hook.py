@@ -149,6 +149,14 @@ def test_agent_cannot_unprotect_files_in_the_same_session(tmp_path: Path):
     assert removed.exit_code == 2 and "보호 경로 제거: deploy/*.yml" in removed.stderr
 
 
+def test_custom_spec_file_is_protected(tmp_path: Path):
+    (tmp_path / ".iron-laws.yml").write_text(f"policies:\n  custom_spec: '{tmp_path / 'policy' / 'spec.yml'}'\n  protected_paths_exclude: ['policy/spec.yml']\n", encoding="utf-8")
+    (tmp_path / "policy").mkdir()
+    (tmp_path / "policy" / "spec.yml").write_text("version: 1\n", encoding="utf-8")
+    result = _edit("prot-spec", tmp_path, "policy/spec.yml")
+    assert result.exit_code == 2 and "policy/spec.yml" in result.stderr  # 정제 함수를 더하면 지적이 사라지므로 보호 목록에서 뺄 수 없다
+
+
 def test_cursor_reports_protected_edits_at_stop(tmp_path: Path):
     target = tmp_path / "AGENTS.md"
     target.write_text("# 규칙\n", encoding="utf-8")

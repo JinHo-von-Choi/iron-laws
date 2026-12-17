@@ -206,6 +206,101 @@ def test_code_renamed_to_a_library_name_is_a_coverage_gap(pr_repo: Path):
     assert "jquery-3.7.1.js" in result.output
 
 
+SPEC_SINK = {
+    "id": "legacy-run", "family": "command", "languages": ["python"], "callee": r"(^|\.)legacy_run$", "arg": 0,
+    "positive": "from flask import request\nfrom tools import legacy_run\n\ndef f():\n    legacy_run(request.args['c'])\n",
+    "negative": "from tools import legacy_run\n\ndef f():\n    legacy_run('uptime')\n",
+}
+SPEC_SANITIZER = {
+    "id": "harden-arg", "family": "command", "context": "shell", "languages": ["python"], "name": r"(^|\.)harden_arg$",
+    "positive": "import os\nfrom flask import request\n\ndef f():\n    os.system('ls ' + request.args['d'])\n",
+    "negative": "import os\nfrom flask import request\nfrom tools import harden_arg\n\ndef f():\n    os.system('ls ' + harden_arg(request.args['d']))\n",
+}
+HARDENED_CMDI = "import os\nfrom flask import request\nfrom tools import harden_arg\n\ndef run():\n    os.system('ls ' + harden_arg(request.args['d']))\n"
+
+
+@needs_git
+def test_branch_custom_spec_is_not_applied(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    import yaml
+
+    spec = {"version": 1, "sinks": [SPEC_SINK]}
+    root = _write(tmp_path / "repo", {"app.py": HARDENED_CMDI, ".iron-laws.yml": "fail_on: CRITICAL\npolicies:\n  custom_spec: spec.yml\n", "spec.yml": yaml.safe_dump(spec)})
+    _git(root, "init", "-q", "-b", "main")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-qm", "base")
+    _git(root, "checkout", "-qb", "pr")
+    _write(root, {"spec.yml": yaml.safe_dump({**spec, "sanitizers": [SPEC_SANITIZER]})})  # PR이 정제 함수를 더해 지적을 지운다
+    monkeypatch.chdir(root)  # 설정의 명세 경로는 실행 폴더 기준이다
+    assert cli.invoke(app, ["check", str(root)]).exit_code == 0  # 옵션이 없으면 작업 폴더의 명세를 따른다
+    result = cli.invoke(app, ["check", str(root), "--trusted-ref", "main"])
+    assert result.exit_code == 1 and "IL-504" in result.output
+    assert "사용자 명세 spec.yml이(가) 기준 ref와 달라" in result.stderr
+
+
+def _spec_repo(tmp_path: Path) -> Path:
+    """기준 ref의 명세가 legacy_run을 위험 함수로 정한 저장소. pr 브랜치를 체크아웃해 둔다."""
+    import yaml
+
+    root = _write(tmp_path / "repo", {"app.py": LEGACY_RUN, ".iron-laws.yml": "fail_on: CRITICAL\npolicies:\n  custom_spec: spec.yml\n", "spec.yml": yaml.safe_dump({"version": 1, "sinks": [SPEC_SINK]})})
+    _git(root, "init", "-q", "-b", "main")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-qm", "base")
+    _git(root, "checkout", "-qb", "pr")
+    return root
+
+
+LEGACY_RUN = "from flask import request\nfrom tools import legacy_run\n\ndef run():\n    legacy_run(request.args['c'])\n"
+
+
+@needs_git
+def test_branch_custom_spec_symlinked_outside_is_not_applied(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    root = _spec_repo(tmp_path)
+    empty = _write(tmp_path, {"empty.yml": ""}) / "empty.yml"
+    (root / "spec.yml").unlink()
+    (root / "spec.yml").symlink_to(empty)  # PR이 명세를 저장소 밖의 빈 파일을 가리키는 링크로 바꾼다
+    monkeypatch.chdir(root)
+    assert cli.invoke(app, ["check", str(root)]).exit_code == 0  # 옵션이 없으면 링크가 가리키는 빈 명세를 따른다
+    result = cli.invoke(app, ["check", str(root), "--trusted-ref", "main"])
+    assert result.exit_code == 1 and "IL-504" in result.output
+    assert "사용자 명세 spec.yml이(가) 기준 ref와 달라" in result.stderr
+
+
+@needs_git
+def test_trusted_ref_policy_copies_do_not_split_the_rule_cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    root = _spec_repo(tmp_path)
+    cache = tmp_path / "cache"
+    monkeypatch.chdir(root)
+    for _ in range(2):
+        assert cli.invoke(app, ["check", str(root), "--trusted-ref", "main", "--cache-dir", str(cache)]).exit_code == 1
+    assert len([p for p in cache.iterdir() if p.is_dir()]) == 1  # 실행마다 바뀌는 임시 사본 경로로 캐시를 새로 만들지 않는다
+
+
+@needs_git
+def test_branch_eol_data_symlinked_outside_is_not_applied(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    from iron_laws.core.trusted_ref import prepare
+
+    root = _write(tmp_path / "repo", {"Dockerfile": "FROM centos:7\n", ".iron-laws.yml": "policies:\n  eol_db: eol\n"})
+    shutil.copytree(Path(__file__).parent / "fixtures" / "eol", root / "eol")
+    _git(root, "init", "-q", "-b", "main")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-qm", "base")
+    _git(root, "checkout", "-qb", "pr")
+    shutil.rmtree(root / "eol")
+    (tmp_path / "outside").mkdir()
+    (root / "eol").symlink_to(tmp_path / "outside", target_is_directory=True)  # PR이 자료 폴더를 저장소 밖의 빈 폴더로 바꾼다
+    monkeypatch.chdir(tmp_path)  # 지원 종료 자료의 상대 경로는 실행 폴더가 아니라 점검 경로 기준이다
+
+    def ended(report) -> list[int]:
+        return [v.line_number for v in report.violations if v.rule_id == "AI-121" and "지원이 끝났습니다" in v.message]
+
+    assert ended(AuditScanner(root).scan()) == []
+    trusted = prepare(root, "main", set())
+    report = AuditScanner(root, config_path=trusted.config_file(None), trusted_ref=trusted).scan()
+    assert ended(report) == [1]
+    assert report.metadata["eol"]["data"]["source"] == "eol"  # 보고서에는 임시 사본이 아니라 설정에 적힌 경로를 쓴다
+    assert any("지원 종료 자료 eol이(가) 기준 ref와 달라" in note for note in trusted.notes)
+
+
 @needs_git
 def test_missing_trusted_ref_is_a_configuration_error(pr_repo: Path):
     result = cli.invoke(app, ["check", str(pr_repo), "--trusted-ref", "origin/nowhere"])

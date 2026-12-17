@@ -247,6 +247,8 @@ class AuditScanner(ScanFileReader, ScanEvidenceBuilder, ScanResultBuilder):
         self._secrets: set[str] = set()
         self._suppressed_lines: set[tuple[str, int, str]] = set()
         self.directives_seen: set[tuple] = set()  # 이번 점검에서 본 억제 주석 식별자(policy_diff.directive_key)
+        if trusted_ref is not None:
+            trusted_ref.policy_paths(self.config.policies, self.root_path)  # 사용자 명세·패키지 색인·지원 종료 자료도 기준 ref의 것으로 읽는다
         self.rules = get_active_rules(
             enabled=self.config.enabled_rules,
             disabled=self.config.disabled_rules,

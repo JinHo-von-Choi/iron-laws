@@ -50,7 +50,7 @@ class ScanEvidenceBuilder:
         digests = {
             "code": self._code_digest(sources),
             "tool": f"{tool_version()}+{self._ruleset_info()['hash']}",
-            "config": hashlib.sha256(self.config.hash_json().encode()).hexdigest()[:16],
+            "config": hashlib.sha256(self._stated_config().hash_json().encode()).hexdigest()[:16],
             "contract": contract_digest(self.contract),
             "spec": self._spec_digest(),
         }
@@ -100,10 +100,14 @@ class ScanEvidenceBuilder:
             src.release()
 
 
+    def _stated_config(self):
+        """보고서와 설정 지문에 쓰는 설정. 기준 ref 사본으로 바꾼 정책 경로는 설정에 적힌 원래 경로로 되돌려 둔다."""
+        return self.trusted_ref.config_for_digest(self.config) if self.trusted_ref is not None else self.config
+
     def _approval_policy(self) -> ApprovalPolicy:
         return ApprovalPolicy(
             contract_digest=contract_digest(self.contract),
-            config_hash=hashlib.sha256(self.config.hash_json().encode()).hexdigest()[:16],
+            config_hash=hashlib.sha256(self._stated_config().hash_json().encode()).hexdigest()[:16],
             ruleset_hash=self._ruleset_info()["hash"],
             tool_version=tool_version(),
         )

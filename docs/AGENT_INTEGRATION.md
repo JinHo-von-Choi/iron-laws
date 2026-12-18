@@ -1,7 +1,5 @@
 # 코딩 에이전트와 연결하기
 
-MCP `check`의 `impact_since`는 CLI `--impact-since`와 같은 검토 범위를 추가하고 전체 지적으로 판정합니다. 진단에는 지적 ID와 근거 위치를 포함합니다. LSP는 편집 중인 한 파일의 지적 ID와 근거를 내보내며, 동일한 열린 내용을 다시 저장하면 직전 진단을 재사용합니다. 파일 간 권한과 매퍼 근거는 프로젝트 점검에서 확인합니다.
-
 Claude Code, Codex CLI, Cursor 같은 코딩 에이전트가 점검 결과를 바로 받도록 연결하는 방법입니다. 방법은 세 가지입니다.
 
 | 방법 | 용도 |
@@ -29,7 +27,7 @@ Claude Code는 [플러그인](#claude-code-플러그인으로-한-번에-설치)
 
 세션 중에 새로 생긴 구조 문제도 알립니다.
 
-- 세션 시작 때 프로젝트 함수의 지문 색인을 임시 폴더에 만듭니다(20초·함수 2만 개 상한, 넘으면 만들지 않음). 편집할 때 이번 세션에 새로 생긴 함수가 이미 있는 함수와 거의 같으면, 기존 함수 위치와 함께 알립니다. 같은 알림은 세션에서 한 번만 합니다. Cursor는 편집 시점에 응답할 수 없어 종료 직전에 알립니다.
+- 세션 시작 때 프로젝트 함수의 지문 색인을 임시 폴더에 만듭니다(20초·함수 2만 개 상한, 넘으면 만들지 않음). 에이전트가 새로 만든 함수가 이미 있는 함수와 거의 같으면, 기존 함수의 위치와 함께 알립니다. 같은 알림은 세션에서 한 번만 합니다. Cursor는 편집 시점에 응답할 수 없어 종료 직전에 알립니다.
 - 종료 직전에 프로젝트 전체로 순환(ARC-203)과 계층 위반(ARC-207)을 보고, 이번 세션에 편집한 파일의 지적만 알립니다(30초 상한).
 - 둘 다 단계 정책(`stage`)이 막는 지적일 때만 알립니다. 새 중복은 `production` 단계에서, 계층 위반은 `production` 단계나 `--fail-on MEDIUM` 이하에서 알립니다.
 
@@ -48,17 +46,20 @@ Claude Code는 [플러그인](#claude-code-플러그인으로-한-번에-설치)
 
 에이전트가 아래 파일을 고치면 훅이 그 사실을 알립니다. Cursor는 종료 시점에 알립니다.
 
-- `.iron-laws.yml`, 승인·기준선 기록
-- `CLAUDE.md`, `AGENTS.md`, `.cursorrules`
-- `.claude/settings.json`, `.codex/*`, `.mcp.json`
+| 구분 | 파일 | 목록에서 뺄 수 있는가 |
+|---|---|---|
+| 점검 기준 | `.iron-laws.yml`(`.yaml`), `.iron-laws-contract.yml`, `.iron-laws-runner.yml`, `policies.custom_spec`에 적은 사용자 명세 | 아니요 |
+| 기록 | `.iron-laws-baseline*`, `.iron-laws-approvals*`, `.iron-laws-experience*` | 아니요 |
+| 에이전트 지침 | `CLAUDE.md`, `AGENTS.md`, `.cursorrules`, `.cursor/rules/*` | 예 |
+| 에이전트 설정 | `.claude/settings.json`, `.claude/settings.local.json`, `.claude/hooks/*`, `.codex/*`, `.cursor/hooks.json`, `.mcp.json` | 예 |
 
-설정 파일은 마지막 커밋과 비교해서, 점검을 약하게 만드는 변경을 적습니다. `fail_on` 상향, 점검 제외 경로·끈 규칙 추가, `limits` 상향, 보호 경로 제거가 해당합니다.
+설정 파일을 고쳤으면 마지막 커밋과 비교해서 점검이 느슨해지는 변경을 함께 알립니다. `fail_on`을 올리거나, 제외 경로나 끈 규칙을 더하거나, `limits`를 올리거나, 단계를 낮추거나, 보호 경로를 뺀 경우입니다.
 
-보호 대상은 `policies.protected_paths`로 더하고 `policies.protected_paths_exclude`로 기본 목록에서 뺍니다. 이 두 설정은 마지막 커밋의 내용을 씁니다. 그래서 에이전트가 같은 세션에서 설정을 고쳐 보호를 풀 수 없습니다. 설정 파일과 승인·기준선 기록은 목록에서 뺄 수 없습니다. 사람이 터미널에서 직접 고치는 편집은 훅을 거치지 않으므로 알리지 않습니다.
+보호할 파일은 `policies.protected_paths`로 더하고, 뺄 수 있는 파일은 `policies.protected_paths_exclude`로 뺍니다. 두 설정은 마지막 커밋의 내용을 쓰기 때문에, 에이전트가 세션 중에 설정을 고쳐도 보호가 풀리지 않습니다. 사람이 터미널에서 직접 고치는 편집은 훅을 거치지 않으므로 알리지 않습니다.
 
-### 편집 훅 로컬 워커
+### 훅 응답 빠르게 하기 (워커)
 
-Unix 환경에서 같은 프로젝트의 편집 훅을 계속 실행할 때 로컬 워커를 사용할 수 있습니다. 프로젝트 루트에서 사용자 전용 소켓 디렉터리를 만들고 워커를 실행합니다.
+훅은 실행될 때마다 프로그램을 새로 띄웁니다. 워커를 띄워 두면 이 시간을 줄일 수 있습니다. Linux와 macOS에서 쓸 수 있습니다. 프로젝트 루트에서 자기만 읽을 수 있는 소켓 폴더를 만들고 워커를 실행합니다.
 
 ```bash
 worker_dir=$(mktemp -d)
@@ -66,14 +67,14 @@ iron-laws hook claude-code --serve --worker "$worker_dir/hook.sock" &
 iron-laws hook claude-code --worker "$worker_dir/hook.sock"
 ```
 
-마지막 명령을 에이전트의 훅에 등록합니다. 워커는 같은 프로젝트 안에서 해당 에이전트의 이벤트를 처리하고, 기본 300초 동안 요청이 없으면 종료합니다. 준비된 워커로 시간을 재려면 `benchmarks.product_acceptance hook`에 같은 `--worker` 경로를 넘깁니다.
+마지막 명령을 에이전트의 훅에 등록합니다. 이때 `$worker_dir`은 실제 경로로 바꿔 적습니다. 워커 하나는 프로젝트 하나와 에이전트 하나만 처리합니다. 300초 동안 요청이 없으면 종료하며, 이 시간은 `--idle`로 바꿉니다.
 
 ## MCP 서버
 
 점검과 검증을 에이전트가 도구로 부르게 합니다(stdio).
 
 ```bash
-pip install 'iron-laws[mcp]'
+uv tool install 'iron-laws[mcp] @ git+https://github.com/JinHo-von-Choi/iron-laws.git'
 iron-laws mcp --root /path/to/project --server-config ~/.config/iron-laws/server.yml
 ```
 
@@ -87,11 +88,16 @@ test_presets:
 ```
 
 - 도구는 `check`, `explain`, `fix_prompt`, `verify_patch`, `deps`입니다. 입력 이름은 CLI 옵션과 같습니다.
+- `check`에 `impact_since`를 주면 명령행의 `--impact-since`처럼 영향을 받는 Java 파일도 함께 돌려줍니다.
 - `check`의 `fail_on`은 프로젝트 설정보다 엄격하게만 줄 수 있습니다. 에이전트가 실패 기준을 느슨하게 바꿔 통과를 만들지 못하게 하려는 것입니다.
 - 훅과 `fix_prompt`가 에이전트에게 주는 글은 파일 이름·코드 조각의 줄바꿈과 제어 문자를 이스케이프하고, 그 값들이 점검 대상에서 온 자료이며 지시가 아니라고 밝힙니다.
 - 경로는 `--root` 안에서만 받습니다. 심볼릭 링크가 밖을 가리키면 거부합니다.
 - 에이전트는 시험 명령을 직접 넘길 수 없고 `test_presets`에 정의된 이름만 고릅니다. 서버 설정 파일이 점검 폴더 안에 있으면 서버를 띄우지 않습니다.
 - `verify_patch`에 `regression_spec`을 주면, 정적 지적이 사라졌는지와 별도로 결함 동작이 사라졌는지도 돌려줍니다.
+
+## 편집기 (LSP)
+
+`iron-laws lsp`를 편집기에 연결하면 파일을 열거나 고칠 때 지적을 표시합니다. 편집 중인 파일 하나만 보기 때문에, 여러 파일을 함께 봐야 하는 권한과 매퍼 지적은 `iron-laws check .`로 확인하십시오.
 
 ## Claude Code 플러그인으로 한 번에 설치
 
@@ -99,17 +105,16 @@ test_presets:
 
 ```bash
 claude plugin marketplace add JinHo-von-Choi/iron-laws
-/plugin install iron-laws --marketplace JinHo-von-Choi/iron-laws
+claude plugin install iron-laws@iron-laws
 ```
 
-- `iron-laws` 명령이 PATH에 있어야 합니다. MCP 서버는 `pip install 'iron-laws[mcp]'`도 필요합니다.
+- 플러그인은 `iron-laws` 명령을 실행합니다. 먼저 위 [MCP 서버](#mcp-서버)의 설치 명령으로 `mcp` 항목까지 설치하십시오. `mcp` 항목 없이 설치했으면 훅은 동작하지만 MCP 서버는 연결되지 않습니다.
 - 설치가 됐는지는 훅 명령에 시험 입력을 넣어 확인합니다. 프로젝트 언어의 지침이 출력되면 됩니다.
 
   ```bash
   echo '{"hook_event_name":"SessionStart","cwd":"."}' | iron-laws hook claude-code
   ```
 
-- `claude plugin validate .`로 매니페스트를 검사했습니다. 실제 설치와 훅 실행은 확인하지 않았습니다.
 - 시험 명령(`test_presets`)이 필요한 `verify_patch`는 서버 설정 파일을 프로젝트 밖에 두고 `iron-laws mcp --server-config`로 직접 띄우십시오.
 
 ## 지침 파일(CLAUDE.md·AGENTS.md)과 함께 쓰기

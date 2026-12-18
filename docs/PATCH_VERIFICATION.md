@@ -49,7 +49,7 @@ flowchart LR
 - 안전 점수 하나로 줄여 말하지 않습니다. 찾은 위험 호출 수와 분류하지 못한 파일(`unclassified`) 수를 함께 보여 주며, 분류하지 못한 파일을 빼서 비율을 좋게 만들지 않습니다.
 - `mode: report`(기본)는 확인하지 못한 곳을 모아 보여 주기만 합니다. `mode: block`은 **필수로 정한 종류**에서 막기로 한 상태(`block_on`)가 있거나 분류하지 못한 변경 파일이 있으면 실패(종료코드 1)합니다. `unresolved`를 모두 취약점으로 보거나 무조건 막지는 않습니다.
 - 계약 파일 자체가 이번 변경에 들어 있으면(`--changed-since`) 수정본이 기준을 바꾼 것이므로 `policy_change_review`(기준 변경 검토)로 표시합니다.
-- 위험 호출은 호출 이름으로 찾습니다. import 별칭, `getattr` 같은 동적 호출, 프레임워크가 감춘 호출은 목록에 오르지 않을 수 있습니다.
+- 위험 호출은 호출 이름으로 찾습니다. Python의 import 별칭과 `getattr(os, "system")`처럼 이름이 상수인 호출은 풀어서 찾습니다. 실행 중에 이름이 정해지는 호출과 프레임워크 안에서 일어나는 호출은 목록에 오르지 않을 수 있습니다.
 - 사용자 명세(`policies.custom_spec`)에 `policies.ledger_include_spec_points: true`를 함께 켜면 명세가 더한 위험 호출도 장부에 오릅니다. 명세가 선언한 정제 함수에 기대 안전하다고 본 호출은 근거 종류가 `declared_sanitizer`로 표시되며, 그 함수가 정말 안전한지는 사람이 확인해야 합니다.
 
 계약 파일은 직접 씁니다(`init`은 만들지 않습니다). 최소 예시:
@@ -176,6 +176,8 @@ iron-laws check . --approvals /trusted/path/approvals.jsonl          # 유효한
 iron-laws approvals status .   --store ...                            # 승인별 상태
 iron-laws approvals queue .    --store ...                            # 검토할 승인 목록
 iron-laws approvals stats      --store ...                            # 검토에 든 시간
+iron-laws approvals list       --store ...                            # 승인 기록 전체
+iron-laws approvals revoke <승인 ID> --reason "사유" --store ...       # 승인 철회
 ```
 
 승인 상태: `valid` 유효 / `needs_review` 다시 볼 것 / `resolved` 지적이 사라짐 / `unobserved` 확인 못 함 / `revoked` 철회 / `invalid` 기록 검증 실패.
@@ -212,28 +214,73 @@ iron-laws approvals stats      --store ...                            # 검토�
 
 ### 검토 묶음 (`review-bundle`)
 
-`tenancy`를 설정한 Java 프로젝트에서는 Spring 라우트의 인증·권한 근거, 확인된 서비스 호출, MyBatis 문장 위치와 소속 조건을 검토 묶음에 함께 표시합니다. 확인한 호출 경로의 값 출처와 매퍼 지점 자체의 판정은 별도 필드입니다. 해석하지 못한 호출이나 분석 한도도 같은 라우트의 공백으로 표시합니다. JSON에서는 `access_trace`를 확인할 수 있습니다.
+코드가 바뀐 뒤 검토자가 확인할 것을 한 묶음으로 만듭니다. 바뀐 전제, 승인마다 유지·무효·판정 불가와 그 이유, 해야 할 일, 확인하지 못한 부분, 다시 실행하는 방법이 들어갑니다. AI가 요약한 글이 아니라 기록된 근거로 만들기 때문에, 입력이 같으면 결과도 같습니다.
 
-`--impact-since`는 기준 커밋, 후보 HEAD, 직접 변경과 영향 파일을 더합니다. `--baseline`을 주면 새 구조 위반과 재검토 지적을 확인할 수 있습니다. `--trusted-ref`는 기준 브랜치 정책을 읽습니다.
+```bash
+iron-laws review-bundle . --approvals /trusted/path/approvals.jsonl
+```
+
+- 승인 5개 중 2개만 영향을 받으면, 다시 볼 이유 2개와 유지하는 이유 3개가 모두 나옵니다.
+- 승인할 때의 계약이나 설정이 지금과 다르면 다시 볼 대상입니다. 규칙 집합이나 도구 버전이 다르면 "바뀐 전제"에 표시하고, 규칙의 `version`이 바뀐 승인만 다시 보게 합니다.
+- 종료코드: `0` 할 일 없음, `1` 할 일 있음, `2` 점검 불완전·입력 오류.
+
+함께 쓰는 옵션입니다.
+
+| 옵션 | 더해지는 내용 |
+|---|---|
+| `--impact-since <ref>` | 기준 커밋, 현재 커밋, 바뀐 파일과 영향을 받는 파일 |
+| `--baseline <파일>` | 기준선에 없던 구조 위반과 다시 볼 지적 |
+| `--trusted-ref <ref>` | 정책을 기준 브랜치의 내용으로 읽음 |
+| `--compare-to <묶음>` | 앞서 만든 묶음과 같은 결과인지 비교 |
+| `--architecture-history <기록>` | 같은 브랜치, 같은 규칙 집합의 `architecture --trend` 기록과 지금 지표를 비교 |
+| `--performance-evidence <JSON>` | 따로 잰 성능 측정값을 첨부 |
+
+구조 추이와 성능 측정값은 참고용이며 통과 여부에 쓰지 않습니다.
+
+`tenancy`를 설정한 Java 프로젝트에서는 Spring 라우트마다 인증·권한 근거, 서비스 호출, MyBatis 문장의 위치와 소속 조건을 이어서 보여 줍니다. 따라가지 못한 호출이 있거나 분석 상한에 걸리면 그 라우트의 확인하지 못한 부분으로 표시합니다. JSON에서는 `access_trace`에 있습니다.
+
+#### 다른 곳에서 같은 결과가 나오는지 확인하기
 
 ```bash
 iron-laws review-bundle . --trusted-ref origin/main --impact-since origin/main --format json -o review.json
 iron-laws review-bundle . --trusted-ref origin/main --impact-since origin/main --format json --compare-to review.json
 ```
 
-`--compare-to`는 코드·정책 해시, 전체 지적의 ID·확신도·근거, 최종 통과 여부, 승인과 분석 공백을 대조합니다. 일치하면 JSON의 `replay.reproduced`가 참입니다. 차이가 있으면 `replay.differences`와 종료코드 1로 알립니다. 판정 비교에는 `findings`와 `run.is_passed`가 담긴 묶음을 사용합니다.
+두 번째 명령은 코드와 정책의 해시, 전체 지적, 통과 여부, 승인, 확인하지 못한 부분을 앞서 만든 묶음과 비교합니다. 모두 같으면 JSON의 `replay.reproduced`가 `true`입니다. 다르면 `replay.differences`에 다른 항목을 적고 종료코드 1로 끝냅니다.
 
-`--architecture-history .iron-laws-health.jsonl`은 같은 브랜치와 규칙 집합의 `architecture --trend` 기록을 현재 지표와 대조합니다. `--performance-evidence`는 별도로 수집한 반복 측정 JSON을 검토에 첨부합니다. 첨부 측정값과 구조 추이는 점검의 통과 여부와 별도로 표시됩니다.
+#### 예제: 조회 조건을 고치기 전과 후 비교하기
 
-`iron-laws review-bundle . --approvals ...`는 코드 변경 뒤 확인할 것을 한 묶음으로 만듭니다: 바뀐 전제, 승인마다 유지·무효·판정 불가와 이유·근거 ID, 해야 할 일, 남은 공백, 다시 실행하는 방법. AI 요약이 아니라 기록된 근거에서 만들며 같은 입력이면 같은 결과가 나옵니다.
+요청으로 받은 소속 값을 그대로 조회에 쓰는 Spring·MyBatis 코드와, 로그인한 사용자의 소속 값을 쓰도록 고친 코드를 비교합니다. 저장소에 든 예제를 임시 폴더에 복사해서 쓰며, 소스만 분석하므로 웹 서버나 데이터베이스는 필요 없습니다. 저장소 루트에서 실행하십시오.
 
-- 승인 5개 중 2개만 영향을 받으면 다시 볼 이유 2개와 유지하는 이유 3개가 모두 나옵니다.
-- 승인 당시 계약·설정이 지금과 다르면 다시 볼 대상입니다. 규칙 집합·도구 버전이 다르면 "바뀐 전제"에 표시하되, 규칙별 `version`이 바뀐 승인만 다시 보게 합니다.
-- 종료코드: `0` 할 일 없음, `1` 할 일 있음, `2` 점검 불완전·입력 오류.
+```bash
+sample_dir=$(mktemp -d)
+cp -R tests/fixtures/auth_flow "$sample_dir/before"
+cat > "$sample_dir/before/.iron-laws.yml" <<'YAML'
+tenancy:
+  keys: [mid]
+  principal: ['getLoginUser().getMid()']
+  tables: [payout]
+YAML
+cp -R "$sample_dir/before" "$sample_dir/after"
+python3 - "$sample_dir/after/src/main/java/demo/LegacyController.java" <<'PY'
+from pathlib import Path
+from sys import argv
+
+controller = Path(argv[1])
+source = controller.read_text()
+before = "return payoutMapper.selectPayoutList(mid, size);"
+after = "return payoutMapper.selectPayoutList(getLoginUser().getMid(), size);"
+if source.count(before) != 1:
+    raise ValueError("교체할 조회 호출을 하나만 찾을 수 있어야 합니다")
+controller.write_text(source.replace(before, after))
+PY
+uv run iron-laws review-bundle "$sample_dir/before" --format json > "$sample_dir/before.json" || test "$?" -eq 1
+uv run iron-laws review-bundle "$sample_dir/after" --format json > "$sample_dir/after.json" || test "$?" -eq 1
+```
+
+두 JSON의 `access_trace.routes`에서 `/payout/list` 라우트를 찾아 `PayoutMapper.xml`의 `selectPayoutList`를 비교하십시오. 고친 뒤에는 `linked_source`가 `request`에서 `principal`로, 소속 판정이 `violation`에서 `ok`로 바뀝니다.
 
 ### 시범 운영 기록 (`pilot`)
-
-`pilot assign --project`에 프로젝트 이름표를 넣습니다. 프로젝트마다 같은 PR 번호를 배정할 수 있습니다. 발행과 재실행, 검토 시간 기록에는 배정에 사용한 `--project`를 지정합니다. 배포자는 깨끗한 후보 커밋 체크아웃에서 `review-bundle --format json --pilot-store ../pilot.jsonl --pilot-pr 42 --project service-a --output ../original.json`으로 원본 묶음을 연결합니다. 승인자는 같은 커밋을 체크아웃하고, 묶음의 복사용 명령에 `--compare-to ../original.json`을 붙여 재실행합니다. 파일럿 원장, 출력, 캐시는 체크아웃 밖에 둡니다. 그런 다음 `pilot record 42 --project service-a --store ../pilot.jsonl --minutes 10`으로 검토 시간을 기록합니다. `product_evidence`는 같은 프로젝트·PR·커밋·원본 해시에 연결된 재실행을 집계합니다. Windows에서 복사용 명령은 PowerShell 문법으로 표시합니다.
 
 팀이 오철칙을 썼을 때 검토 비용이 실제로 줄었는지 재는 로컬 기록입니다.
 
@@ -243,11 +290,26 @@ iron-laws pilot record PR-1 --minutes 12  # 검토 뒤 걸린 시간 기록
 iron-laws pilot summary                   # 집계
 ```
 
+- 여러 프로젝트를 함께 기록할 때는 모든 명령에 같은 `--project <이름>`을 줍니다. 그러면 프로젝트마다 같은 PR 번호를 써도 섞이지 않습니다.
 - 같은 PR을 두 조건에 모두 배정하지 않습니다. 팀·난이도별로 두 건마다 두 조건이 한 번씩 나오고 순서만 무작위입니다.
 - 주 지표는 총 작업 시간(검토 + 추가 작업)이고, 검토 시간만 따로 본 값은 보조 지표입니다. 표본이 모자라면 판정하지 않습니다.
 - 위험 사건은 확인된 잘못된 승인, 조사 중, 정당한 예외로 나눕니다. 조사 중인 사건이 있으면 판정은 `investigation_pending`입니다.
 - 다른 하위 명령: `flag`(위험 사건 기록), `close`(조사 종료), `dropout`(중도 이탈).
 - `--metrics`는 건수·시간·식별 해시만 한 줄로 남깁니다(경로·코드·메시지 없음, 기본 꺼짐).
+
+검토 묶음을 다른 사람이 다시 만들어 같은 결과를 얻었는지도 기록할 수 있습니다. 기록 파일과 묶음은 저장소 밖에 둡니다.
+
+```bash
+# 1. 검토 조건 배정. 결과가 bundle로 나온 PR만 아래 단계를 진행
+iron-laws pilot assign 42 --team A --project service-a --store ../pilot.jsonl
+# 2. 묶음을 만드는 사람: 커밋하지 않은 변경이 없는 상태에서 실행
+iron-laws review-bundle . --format json --pilot-store ../pilot.jsonl --pilot-pr 42 --project service-a --output ../original.json
+# 3. 승인하는 사람: 같은 커밋을 받은 뒤, 묶음에 적힌 재실행 명령 끝에 --compare-to ../original.json 을 붙여 실행
+# 4. 검토에 걸린 시간 기록
+iron-laws pilot record 42 --project service-a --store ../pilot.jsonl --minutes 10
+```
+
+`pilot summary`의 `product_evidence`는 프로젝트, PR, 커밋, 원본 묶음이 모두 같은 재실행만 셉니다.
 
 ## 6. 측정 결과와 한계
 
@@ -274,7 +336,7 @@ uv run python benchmarks/plan_experiments_v13.py    # 6.2
 | 항목 | 표본 | 결과 |
 |---|---|---|
 | 보고서 모순 검사 | 정상 보고서 96개, 일부러 망가뜨린 보고서 31종 | 정상 보고서 거부 0/96, 망가뜨린 31종 모두 검출 |
-| 정상·위험 코드 구별 | 개발용 30쌍(원본 60·변형 360), 평가용 15쌍(원본 30·변형 180) | 위험 놓침 0, 정상 차단 0, 의미를 바꾸지 않는 변형에서 판정 바뀜 0. 정상 사례가 확인 필요로 나온 경우 개발용 42/210, 평가용 7/105 |
+| 정상·위험 코드 구별 | 개발용 34쌍(원본 68·변형 408), 평가용 15쌍(원본 30·변형 180) | 위험 놓침 0, 정상 차단 0, 의미를 바꾸지 않는 변형에서 판정 바뀜 0. 정상 사례가 확인 필요로 나온 경우 개발용 42/238, 평가용 7/105 |
 | 회귀시험의 결함 구별 | 시험 입력 하나만 막는 수정 27개 | 변형 입력이 있는 명세에서 통과 0/27, 없는 명세에서 19/27 통과 |
 | 코드 변경 뒤 승인 처리 | 승인 5개 × 영향 조합 30가지(150건) | 위험한 승계 0건, 불필요한 재검토 0건, 재검토 75건(전부 다시 보는 방식이면 150건) |
 
@@ -287,5 +349,5 @@ uv run python benchmarks/plan_experiments_v13.py    # 6.2
 - 전문가가 분류한 독립 표본
 - 여러 팀이 참여한 시범 운영
 - Windows·macOS에서의 격리 실행, microVM 수준의 격리
-- Python 외 언어의 계약·근거 장부·회귀시험
+- Python 외 언어의 회귀시험(지원하지 않습니다)
 - 자동 patch 생성과 PR 게시

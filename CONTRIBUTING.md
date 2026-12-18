@@ -22,8 +22,8 @@ uv run iron-laws check .     # 오철칙으로 이 저장소 점검
 2. 브랜치를 만듭니다(`feat/rule-name`, `fix/issue-description`).
 3. 코드를 씁니다.
    - 새 규칙에는 양성(잡아야 하는 코드)·음성(잡으면 안 되는 코드) 사례를 `tests/`에 더합니다.
-   - 규칙을 더하거나 사례를 바꾸면 지원 행렬을 다시 만듭니다: `uv run python benchmarks/build_support_manifest.py` 실행 뒤 `uv run iron-laws support > docs/SUPPORT_MATRIX.md`.
-   - 규칙의 판정 방식을 바꾸면 그 규칙의 `version`을 올립니다. 실측 순환(`benchmarks/realworld_loop.py`)은 고정 커밋 프로젝트의 지적이 달라졌는데 판 번호가 그대로인 규칙을 종료코드 3으로 알립니다.
+   - 규칙을 더하거나 사례를 바꾸면 지원 현황표를 다시 만듭니다: `uv run python benchmarks/build_support_manifest.py` 실행 뒤 `uv run iron-laws support > docs/SUPPORT_MATRIX.md`.
+   - 규칙의 판정 방식을 바꾸면 그 규칙의 `version`을 올립니다. 실측 순환(`benchmarks/realworld_loop.py`)은 고정 커밋 프로젝트의 지적이 달라졌는데 `version`이 그대로인 규칙을 종료코드 3으로 알립니다.
 4. `uv run iron-laws check .`가 통과하는지 확인합니다.
 5. 사용자에게 보이는 변경은 `CHANGELOG.md`의 `[Unreleased]`에 적습니다.
 6. Pull Request를 올립니다.
@@ -34,7 +34,7 @@ uv run iron-laws check .     # 오철칙으로 이 저장소 점검
 uv run pytest -q                                   # 전체. docker 이미지가 없으면 격리 실행 시험은 건너뜀
 uv run python benchmarks/plan_experiments.py       # 패치 검증·회귀시험·승인 기록 표본 측정
 uv run python benchmarks/plan_experiments_v13.py   # 보고서 모순 검사·변형 사례집·변형 입력·승인 승계 측정
-uv run python benchmarks/plan_experiments_v14.py out.json --baseline <이전 판 소스 폴더>   # 이전 판과 같은 표본으로 비교
+uv run python benchmarks/plan_experiments_v14.py out.json --baseline <이전 버전 소스 폴더>   # 이전 버전과 같은 표본으로 비교
 ```
 
 - 공개 벤치마크(OWASP Benchmark Java·Python, Juliet, CWE-Bench-Java), 다른 도구와의 비교, 수정 지시문 비교의 측정 도구와 재현 명령은 [docs/ACCURACY.md](docs/ACCURACY.md) §3·§6·§7에 있습니다. 측정 수치가 바뀌면 `docs/benchmark_results/`의 기록 파일과 ACCURACY를 함께 고칩니다.

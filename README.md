@@ -51,6 +51,12 @@ uv tool install git+https://github.com/JinHo-von-Choi/iron-laws.git
 pip install git+https://github.com/JinHo-von-Choi/iron-laws.git
 ```
 
+PyPI에는 올리지 않았습니다. `pip install iron-laws`처럼 이름만 적으면 설치되지 않으니 위와 같이 저장소 주소를 쓰십시오. MCP 서버와 Word·한글 보고서에 필요한 패키지는 선택 항목이며 다음과 같이 함께 설치합니다.
+
+```bash
+uv tool install 'iron-laws[mcp,docx,hwpx] @ git+https://github.com/JinHo-von-Choi/iron-laws.git'
+```
+
 ## 처음 써 보기
 
 점검할 프로젝트 폴더에서 실행합니다. `init --vibe`는 설정 파일을 만들고, 구조 틀과 코딩 에이전트 연결 방법을 알려 준 뒤, 첫 점검에서 먼저 고칠 것 3개를 보여 줍니다.
@@ -87,11 +93,11 @@ iron-laws explain IL-501
 
 Claude Code, Codex CLI, Cursor에서 에이전트가 파일을 고칠 때마다, 그리고 작업을 끝내기 전에 자동으로 점검하게 할 수 있습니다. 지적이 남아 있으면 에이전트가 끝내지 못합니다. MCP 서버로 점검을 도구처럼 부르게 할 수도 있습니다.
 
-Claude Code는 플러그인 하나로 둘 다 켜고, 에이전트가 지적을 분류하고 고치는 순서를 담은 스킬도 함께 설치합니다.
+Claude Code에서는 플러그인 하나로 훅과 MCP 서버를 모두 켤 수 있습니다. 에이전트가 지적을 분류하고 고치는 순서를 적은 스킬도 함께 설치됩니다.
 
 ```bash
 claude plugin marketplace add JinHo-von-Choi/iron-laws
-/plugin install iron-laws --marketplace JinHo-von-Choi/iron-laws
+claude plugin install iron-laws@iron-laws
 ```
 
 Codex·Cursor 설정과 MCP 서버는 [에이전트 연결](docs/AGENT_INTEGRATION.md)에 있습니다.

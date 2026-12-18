@@ -3,7 +3,7 @@ iron-laws:
   stage: test
   image: python:3.13-slim
   script:
-    - pip install iron-laws
+    - pip install https://github.com/JinHo-von-Choi/iron-laws/releases/download/v1.15.2/iron_laws-1.15.2-py3-none-any.whl
     - iron-laws audit . --format gitlab-codequality --limit 0 -o gl-code-quality-report.json || true
     - iron-laws check . --limit 20
   artifacts:

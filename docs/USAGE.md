@@ -31,7 +31,7 @@ iron-laws check . --build-manifest git     # git 추적 파일과 대조해 빠�
 
 ## 프로젝트 단계
 
-`stage`를 정하면 프로젝트 단계에 맞춰 통과를 막는 지적의 범주가 바뀝니다. 정하지 않으면 지금처럼 `fail_on` 이상 심각도의 지적이 막습니다.
+`stage`를 정하면 프로젝트 단계에 맞춰 통과를 막는 지적의 범주가 바뀝니다. 정하지 않으면 심각도가 `fail_on` 이상인 지적이 모두 통과를 막습니다.
 
 | 단계 | 언제 | 통과를 막는 지적 |
 |---|---|---|
@@ -54,18 +54,43 @@ stage: launch
 
 ```bash
 iron-laws baseline create .                              # 지금 있는 지적을 기준선으로 기록
+iron-laws baseline diff .                                # 기준선과 비교해 새 지적·기존 지적·해소된 지적 보기
+iron-laws baseline migrate .iron-laws-baseline.json .    # 규칙 버전이 바뀐 뒤 같은 지적을 새 기준선으로 옮기기
 iron-laws check . --baseline .iron-laws-baseline.json    # 기준선 이후 새로 생긴 지적만 판정
 iron-laws check . --changed-since origin/main            # 바뀐 파일의 지적만 표시
-iron-laws audit . --impact-since origin/main --format json # 변경과 Java 역참조 범위
-iron-laws check . --cache-dir ~/.cache/iron-laws           # 파일 단위 구조 규칙 재사용
+iron-laws audit . --impact-since origin/main --format json   # 바뀐 파일과 그 영향을 받는 Java 파일 표시
+iron-laws check . --cache-dir ~/.cache/iron-laws         # 파일 단위 구조 규칙의 결과를 저장해 두고 다시 쓰기
 iron-laws feedback add IL-501 src/a.py:3 --verdict false-positive --minutes 10   # '확인 필요' 지적을 검토한 결과 기록
+iron-laws feedback summary                               # 기록한 검토 결과를 규칙별로 모아 보기
 ```
 
-`--impact-since`는 기존·신규 Java 선언과 참조를 비교해 삭제·이름 변경의 영향도 표시합니다. 매퍼·정책·빌드 파일 변경이나 미해석 런타임 연결은 전체 검토가 필요한 사유로 표시합니다. JSON의 `metadata.impact`에서 기준 커밋, 후보 HEAD, 변경·영향 경로를 확인할 수 있습니다. 차단 여부에는 전체 지적을 사용합니다. `--changed-since`와 함께 지정할 수 없습니다.
+### 바뀐 코드의 영향 범위 보기 (`--impact-since`)
 
-`--cache-dir`는 `ARC-201`·`ARC-202`의 파일 단위 결과를 명시적으로 지정한 저장소 밖의 개인 디렉터리에 저장합니다. 소스 내용, 적용 설정, 엔진과 파서가 같은 항목만 재사용합니다. 지적 메시지와 위치만 저장하고 원본 코드 줄은 현재 소스에서 다시 구성합니다. `metadata.incremental`에 적중·재계산 수가 나옵니다.
+바뀐 Java 코드를 다른 파일이 쓰고 있으면 그 파일도 함께 보여 줍니다. 삭제하거나 이름을 바꾼 클래스와 메서드도 찾습니다.
 
-같은 체크아웃을 반복해서 점검하는 도구는 `iron-laws audit . --format json --batch`를 실행하고 표준 입력에 `scan`을 한 줄씩 보냅니다. 요청마다 현재 소스·설정·Git 기준을 읽고, 표준 출력에 `exit_code`와 `report`가 담긴 JSON 객체를 한 줄로 돌려줍니다. 프로세스는 소스 바이트가 일치하는 파일의 디코딩 결과와 일부 구문 분석 중간 결과를 재사용합니다. 소스 캐시에는 최대 4,096개 파일, 원본 바이트 합계 128KiB를 보관합니다. `--cache-dir`를 함께 지정하면 현재 설정에서 `ARC-201`·`ARC-202`의 지적이 없었던 결과도 메모리에서 재사용할 수 있습니다. 설정을 읽지 못하거나 요청 형식이 틀리면 `exit_code`는 2, `report`는 `null`입니다. 입력이 끝나면 받은 요청 중 가장 높은 종료코드로 종료합니다. 엔진이나 파서를 갱신한 뒤에는 배치 프로세스를 다시 시작하십시오.
+- 통과 여부는 바뀐 파일만이 아니라 전체 지적으로 정합니다.
+- 매퍼, 정책, 빌드 파일이 바뀌었거나 실행 중에 정해지는 연결을 해석하지 못하면, 전체를 검토해야 한다고 알리고 이유를 적습니다.
+- JSON 보고서의 `metadata.impact`에 기준 커밋, 현재 커밋, 바뀐 파일, 영향을 받는 파일이 나옵니다.
+- `--changed-since`와 함께 쓸 수 없습니다.
+
+### 결과 저장해 두고 다시 쓰기 (`--cache-dir`)
+
+함수·파일 크기(ARC-201)와 DB 직접 접근(ARC-202) 규칙의 결과를 파일별로 저장합니다. 저장 폴더는 저장소 밖에 있는 자기 폴더로 지정합니다.
+
+- 코드, 설정, 오철칙 버전, 파서 버전이 모두 같은 파일만 저장한 결과를 씁니다.
+- 지적의 메시지와 위치만 저장합니다. 코드는 저장하지 않습니다.
+- JSON 보고서의 `metadata.incremental`에 다시 쓴 파일 수와 새로 계산한 파일 수가 나옵니다.
+
+### 한 번 실행해 두고 여러 번 점검하기 (`--batch`)
+
+같은 폴더를 자주 점검하는 도구를 만들 때 씁니다. `iron-laws audit . --format json --batch`를 실행해 두고 표준 입력에 `scan`을 한 줄 보내면, 그때마다 점검해서 결과를 JSON 한 줄(`exit_code`, `report`)로 돌려줍니다.
+
+- 코드와 설정, git 기준은 요청할 때마다 새로 읽습니다. 내용이 바뀌지 않은 파일은 앞에서 분석한 결과 일부를 다시 씁니다. 파일 4,096개, 합계 128KiB까지 기억합니다.
+- 설정을 읽지 못하거나 요청이 `scan`이 아니면 `exit_code`는 2, `report`는 `null`입니다.
+- 입력이 끝나면 그동안 나온 종료코드 가운데 가장 큰 값으로 종료합니다.
+- 오철칙이나 파서를 업데이트하면 프로세스를 다시 시작하십시오.
+
+### 점검이 느려졌는지 보기
 
 기준선에는 그때의 점검 비용(시간, 초당 파일 수)도 남습니다. 기준선 이후 점검이 2배 넘게 느려지면 비율로 알려 줍니다. 절대 시간은 장비마다 달라서 같은 장비, 같은 작업 프로세스 수에서만 비교하십시오.
 
@@ -139,10 +164,24 @@ limits:
   max_parameters: 7
   max_nesting: 5
   duplicate_similarity: 0.9
-  max_workers: 32              # 파일별 규칙을 나눠 처리하는 작업 프로세스 수
-  parallel_min_files: 50       # 이 파일 수 이상이면 나눠 처리
-  max_wall_seconds: 120        # 점검 시간 상한. 넘으면 통과로 보지 않음
+  max_workers: 32              # 점검을 나눠 처리할 작업 프로세스 수의 상한. 실제로는 CPU 수를 넘지 않음
+  parallel_min_files: 50       # 파일이 이 수 이상이면 나눠 처리(Linux만). 그보다 적으면 한 프로세스로 처리
+  max_wall_seconds: 120        # 점검 시간 상한(초). 넘으면 통과로 보지 않음. 적지 않으면 상한 없음
 ```
+
+필요할 때만 쓰는 키입니다.
+
+| 키 | 뜻 | 기본값 |
+|---|---|---|
+| `enabled_rules` | 이 목록의 규칙만 실행 | 전체 규칙 |
+| `include_extensions` | 점검할 파일 확장자 | 지원하는 확장자 전체 |
+| `respect_gitignore` | `.gitignore`에 걸리는 파일을 뺌 | `false` |
+| `limits.max_file_bytes` | 이보다 큰 파일은 점검하지 않음 | 1,000,000 |
+| `limits.max_cross_file_lookups` | 위험 호출 하나를 판정할 때 다른 파일을 찾아가는 횟수 상한 | 20,000 |
+| `limits.duplicate_min_nodes` | 중복 검사에 넣을 함수의 최소 크기(구문 트리 노드 수) | 40 |
+| `policies.min_versions` | 이름별 최소 버전. 예: `{spring-boot: "4.0.8", java: "21"}` | 없음 |
+
+### 설정할 때 알아 둘 점
 
 - 점검 폴더의 `.iron-laws.yml`을 씁니다. `--config 파일`로 지정하면 그 파일이 우선하고, `--search-parents`를 주면 상위 폴더에서도 찾습니다.
 - `fail_on`은 `--fail-on` 옵션, 설정 파일, 기본값(HIGH) 순으로 정합니다. 어느 것을 썼는지 보고서에 남습니다.
@@ -167,8 +206,8 @@ jobs:
       contents: read
       security-events: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v3
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
       - run: uv tool install git+https://github.com/JinHo-von-Choi/iron-laws.git
       - run: iron-laws audit . --format sarif -o iron-laws.sarif || true
       - uses: github/codeql-action/upload-sarif@v3
@@ -177,10 +216,10 @@ jobs:
       - run: iron-laws check . --fail-on HIGH
 ```
 
-PR 점검에서는 정책을 기준 브랜치에서 읽게 하십시오. PR이 자기 브랜치의 `.iron-laws.yml`에 `excludes`·`disabled_rules`를 더하거나 억제 주석을 달아 점검을 통과하지 못하게 하려는 것입니다.
+PR을 점검할 때는 `--trusted-ref`로 기준 브랜치의 설정을 쓰십시오. 그러지 않으면 PR을 올린 사람이 `.iron-laws.yml`에 `excludes`나 `disabled_rules`를 더하거나 억제 주석을 달아서 점검을 통과할 수 있습니다.
 
 ```yaml
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0          # 기준 브랜치를 함께 받는다
       - if: github.event_name == 'pull_request'
@@ -189,9 +228,13 @@ PR 점검에서는 정책을 기준 브랜치에서 읽게 하십시오. PR이 �
         run: iron-laws check . --fail-on HIGH
 ```
 
-- `--trusted-ref`를 주면 설정, 기준선, 승인 기록, 계약, 서명자 목록, `.gitignore`를 그 기준의 내용으로 읽고, 억제 주석은 기준에 있던 것만 적용합니다. 브랜치가 바꾼 정책은 적용하지 않고 무엇이 다른지 표준 오류로 알립니다. 정책을 바꾸려면 그 변경을 먼저 기준 브랜치에 넣습니다.
-- 기준 뒤에 바뀐 원본 코드 파일이 기본 제외 경로(`vendor`, `build`, `generated` 등)에 있으면 점검하지 못한 것으로 보고 종료코드 2로 끝냅니다. 그 폴더를 빼는 것이 맞으면 기준 브랜치의 `.iron-laws.yml` `excludes`에 경로를 적습니다.
-- PR은 워크플로 파일 자체도 바꿀 수 있습니다. 이 보호가 의미가 있으려면 `.github/workflows/`와 `.iron-laws.yml`을 CODEOWNERS나 브랜치 규칙으로 보호해야 합니다.
+- `--trusted-ref`를 주면 다음을 작업 폴더가 아니라 기준 브랜치의 내용으로 읽습니다. 저장소 밖에 있는 파일은 그대로 읽습니다.
+  - 설정, 기준선, 승인 기록, 계약, 서명자 목록, `.gitignore`
+  - 사용자 명세(`policies.custom_spec`), 패키지 색인(`policies.package_index`, `--package-index`), 지원 종료 자료(`policies.eol_db`)
+- 억제 주석은 기준 브랜치에 이미 있던 것만 적용합니다.
+- PR에서 바꾼 정책은 적용하지 않고, 무엇이 다른지 표준 오류로 알립니다. 정책을 바꾸려면 그 변경을 기준 브랜치에 먼저 넣으십시오.
+- 기본으로 제외하는 폴더(`vendor`, `build`, `generated` 등)의 코드가 PR에서 바뀌면, 점검하지 못한 것으로 보고 종료코드 2로 끝냅니다. 그 폴더를 빼는 것이 맞으면 기준 브랜치의 `.iron-laws.yml`에서 `excludes`에 경로를 적습니다.
+- PR은 워크플로 파일도 바꿀 수 있습니다. `.github/workflows/`와 `.iron-laws.yml`은 CODEOWNERS나 브랜치 규칙으로 따로 보호하십시오.
 
 GitLab은 `audit --format gitlab-codequality`로 merge request의 Code Quality 위젯에 지적을 표시합니다. 예시는 [ci/gitlab-ci.yml](ci/gitlab-ci.yml)에 있고, 기준선과 같은 지문을 쓰므로 코드가 같으면 같은 지적으로 이어집니다. pre-commit 설정은 [ci/pre-commit-config.yaml](ci/pre-commit-config.yaml)에 있습니다.
 
@@ -209,7 +252,7 @@ iron-laws audit . --format mois-report -o 감리대응.md
 - 남겨 둔 지적(억제 주석의 사유·만료일, 승인 기록)
 - 점검하지 못한 이유(규칙이 없거나 사람이 확인할 항목, 근거 장부에서 확인하지 못한 호출, 건너뛴 파일)
 
-출력 파일을 `.docx`로 주면 Word 문서(`pip install 'iron-laws[docx]'`), `.hwpx`로 주면 한글 문서(`pip install 'iron-laws[hwpx]'`)로 씁니다. 한글 프로그램은 필요 없습니다.
+출력 파일 이름이 `.docx`로 끝나면 Word 문서, `.hwpx`로 끝나면 한글 문서를 만듭니다. Word나 한글 프로그램은 필요 없지만, 오철칙을 설치할 때 선택 항목 `docx`나 `hwpx`를 함께 설치해야 합니다([설치](../README.md#설치)).
 
 마크다운·감리 대응·Word 보고서에는 '점검 비용과 확인하지 못한 범위' 절이 들어갑니다. 점검 시간, 초당 파일 수, 최대 메모리, 확인하지 못한 보안 관심 지점 수, 미검증 (규칙, 언어) 조합 수를 적습니다. 이 수치는 프로그램이 스스로 확인한 범위이며, 확인하지 못한 곳이 안전하다는 뜻은 아닙니다. 보고서 파일 형식은 [REPORT_FORMATS.md](REPORT_FORMATS.md)에 있습니다.
 

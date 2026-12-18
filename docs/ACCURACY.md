@@ -1,6 +1,6 @@
 # 정확도 측정
 
-오철칙의 탐지 정확도를 잰 방법, 결과, 한계다. 점수는 같은 데이터·같은 판끼리만 비교하고, 한 언어의 점수를 전체 정확도로 합치지 않는다.
+오철칙의 탐지 정확도를 잰 방법, 결과, 한계다. 점수는 데이터와 도구 버전이 같을 때만 비교하고, 한 언어의 점수를 전체 정확도로 합치지 않는다.
 
 ## 1. 규칙별 사례 시험
 
@@ -10,7 +10,7 @@
 |---|---|
 | `test_rule_cases.py` | 행안부 구현단계 규칙(삽입, 암호, 오류 처리, 메모리 등) |
 | `test_ai_arch_typing_cases.py` | AI 코드 보정, 구조, 타입 안전성 규칙 |
-| `test_support_cells.py` | 한쪽 사례만 있던 규칙×언어 칸, TypeScript 칸 |
+| `test_support_cells.py` | 규칙과 언어 조합마다 필요한 양성·음성 사례, TypeScript 사례 |
 | `test_go_php_cases.py` | Go·PHP 외부 입력 흐름과 정제, Kotlin, Go·PHP 파일 간 호출 |
 | `test_field_flow.py` | 객체 필드·상수 키 단위의 오염 구분 |
 | `test_archive_paths.py` | 압축 해제 경로 조작(Zip Slip), 프레임워크 요청 경로, Java 응답 출력 XSS |
@@ -35,29 +35,19 @@ Java, JavaScript, Python, C#, Go, Rust, PHP, C/C++ 오픈소스 프로젝트 수
 
 `benchmarks/realworld/projects.json`의 고정 커밋 프로젝트를 점검하고, 이전 기록과 달라진 보안 지적을 사람이 분류한다(`benchmarks/realworld_loop.py`). 커밋이 고정되어 있으므로 지적이 달라지면 오철칙이 바뀐 것이다.
 
-1.12.1 기록(`benchmarks/realworld/<이름>.json`, 보안 규칙만)과 지금 판정을 비교한 결과다. 새로 생김·사라짐은 (규칙, 파일, 줄, 심각도·확정 여부)가 다른 지적이다.
+저장해 둔 1.11.0 기록(`benchmarks/realworld/<이름>.json`, 보안 규칙만)과 현재 버전의 결과를 비교했다. 규칙, 파일, 줄, 심각도, 확정 여부 가운데 하나라도 다르면 새로 생기거나 사라진 지적으로 센다.
 
 | 프로젝트 | 새로 생긴 보안 지적 | 사라진 보안 지적 | 공개 API 모드에서 늘어나는 `확인 필요` |
 |---|---:|---:|---:|
-| WebGoat | 25 | 2 | 18 |
+| WebGoat | 26 | 2 | 20 |
 | NodeGoat | 2 | 0 | 0 |
 | juice-shop | 4 | 0 | 11 |
 | spring-petclinic | 0 | 0 | 0 |
 
-- WebGoat의 새 지적 25건 가운데 22건은 1.13.0에서 넣은 인증·감사 규칙의 지적이고, 모두 규칙의 정의에 맞는다. WebGoat는 실습용 앱이라, 맞는 지적이라도 고칠 대상이라는 뜻은 아니다.
+- WebGoat의 새 지적 26건 가운데 22건은 인증·감사 규칙(AI-123·124·128, IL-532)의 지적이고, 모두 규칙의 정의에 맞는다. WebGoat는 실습용 앱이라, 맞는 지적이라도 고칠 대상이라는 뜻은 아니다.
 - IL-536(ReDoS 후보)이 네 프로젝트에서 4건을 낸다. NodeGoat `profile.js`의 `([0-9]+)+\#`는 지수 시간이고 NodeGoat가 ReDoS 실습으로 넣은 정규식이다. NodeGoat `session.js`의 `^[\S]+@[\S]+\.[\S]+$`, juice-shop `customizeApplication.ts`와 WebGoat `CrossSiteScriptingLesson5a.java`의 `.*`가 여럿 이어진 정규식은 다항 시간이다. 네 건 모두 구조 판정이 맞고, 요청 값이 닿는지는 확인하지 않았다.
-- 1.13.0 판정으로는 이 규칙들의 지적이 37건이었고 15건이 오탐이었다. 아래 오탐은 지금 판정에서 나오지 않는다.
-
-| 규칙 | 1.13.0 지적 | 맞는 지적 | 오탐 | 오탐 이유 |
-|---|---:|---:|---:|---|
-| AI-128 감사 기록 없음 | 13 | 9 | 4 | 경로 앞부분(`/PasswordReset/…`) 때문에 로그인 확인·보안 질문 조회 라우트 3건을 비밀번호 초기화로 봤다. 핸들러 이름이 `createNewUser`인 댓글 등록 1건 |
-| IL-532 시도 제한 없음 | 13 | 10 | 3 | 이름만 `login`이고 추측할 입력이 없다: 현재 사용자 이름만 보는 `/csrf/login`, 본문이 빈 `/InsecureLogin/login`, 서명된 JWT를 검증하는 `/JWT/secret` |
-| AI-123 비밀값 응답 노출 | 5 | 1 | 4 | 반환 형식 `PasswordStorageService.ArgonRecord`의 바깥 클래스 상수 `AUTHOR_PASSWORD`를 응답 필드로 봤다(2건). `JWTToken.secretKey`는 응답 형식에 있지만 이 라우트가 값을 넣지 않아 늘 비어 있다(2건) |
-| AI-124 GET으로 상태 변경 | 5 | 2 | 3 | `URI.create`, `MessageDigest.update`를 이름만 보고 상태 변경으로 봤다(확인 필요 2건). 실습 값을 담는 세션 속성 `basicAuth`를 로그인 사용자로 봤다(확정 1건) |
-| IL-525 인증 없음 | 1 | 0 | 1 | `/landing/**`는 들어온 요청을 받아 두는 공개 주소이고, 핸들러는 기록만 남기고 200을 돌려준다 |
-| 합계 | 37 | 22 | 15 | |
-
-- 맞는 지적 22건은 다음과 같다. AI-128은 관리자 비밀번호 초기화, 초기화 링크 발급·비밀번호 변경, 이체, 사용자 추가·가입이다. IL-532는 비밀번호나 보안 질문 답을 받아 확인하는 라우트다. AI-123은 요청으로 받은 `User`를 비밀번호 필드까지 그대로 돌려주는 경우다. AI-124는 GET으로 메일을 읽음 처리하는 `/mail`과 실습 진행을 초기화하는 `/service/restartlesson.mvc`다.
+- 22건의 내용은 다음과 같다. AI-128 9건은 관리자 비밀번호 초기화, 초기화 링크 발급·비밀번호 변경, 이체, 사용자 추가·가입이다. IL-532 10건은 비밀번호나 보안 질문 답을 받아 확인하는 라우트다. AI-123 1건은 요청으로 받은 `User`를 비밀번호 필드까지 그대로 돌려주는 경우다. AI-124 2건은 GET으로 메일을 읽음 처리하는 `/mail`과 실습 진행을 초기화하는 `/service/restartlesson.mvc`다.
+- WebGoat `ProfileUploadRetrieval.java:108`의 IL-502는 맞는 지적이다. 쿼리 문자열에 `..`과 `/`가 있는지만 검사하므로, URL 인코딩한 `id` 값은 검사를 지나 파일 경로에 들어간다.
 - WebGoat IL-515 2건은 같은 줄의 판정이 바뀐 것이다(새로 생김·사라짐 각 2건). `SerializationHelper.java:23`은 데이터가 메서드 매개변수이고 프로젝트 안에 이 메서드를 부르는 곳이 없어 출처를 알 수 없으므로 `확인 필요`다. 요청 값을 역직렬화하는 `InsecureDeserializationTask.java:45`는 확정 CRITICAL이다.
 - juice-shop `server.ts:271`(`path.resolve`)·`:276`(`fs.readFile`)의 `확인 필요` 2건은 오탐이다. 정규화한 경로를 구분자 없이 `startsWith`로 기준 폴더와 비교해서 `확인 필요`로 냈지만, 경로가 `/`로 시작하는 `req.path`를 `path.normalize`로 정리한 값이라 기준 폴더 밖으로 나가지 못한다.
 - juice-shop `server.ts:617`의 AI-128은 비밀번호 변경 라우트(`/rest/user/change-password`)에 감사 기록이 없다는 지적으로, 규칙의 정의에 맞는다.
@@ -66,7 +56,7 @@ Java, JavaScript, Python, C#, Go, Rust, PHP, C/C++ 오픈소스 프로젝트 수
 ## 3. OWASP Benchmark v1.2 (Java, 2,740개 테스트)
 
 - 데이터: BenchmarkJava 커밋 `10dfcc54ad02dcfcb358b0ba4a0fef8c919a6d17`
-- 측정 도구: `benchmarks/owasp_benchmark.py`, 측정 판: CHANGELOG의 Unreleased
+- 측정 도구: `benchmarks/owasp_benchmark.py`, 측정 버전: 1.12.1
 - 저장소 루트를 점검해 도우미 클래스(`helpers`)와 설정 파일(`src/main/resources/benchmark.properties`)까지 분석하고, 채점은 `testcode` 아래 사례 파일만 한다.
 - 점수 = TPR(취약 사례를 잡은 비율) − FPR(안전 사례를 잘못 잡은 비율)
 - `확정`은 외부 입력이 닿는 것이 코드에서 확인된 지적만, `전체`는 `확인 필요` 지적까지 센 결과다.
@@ -108,7 +98,7 @@ Java, JavaScript, Python, C#, Go, Rust, PHP, C/C++ 오픈소스 프로젝트 수
 
   Python과 Java는 지역 변수로 만든 객체(`w = mod.Cls(…)`, `Cls w = new Cls(…)`, Python `Cls(…).method()`)의 메서드도 그 클래스에서 찾는다. C#, Kotlin, Rust, C/C++는 파일을 넘어 따라가지 않는다.
 - 후보가 둘 이상이거나 동적 `import()`·계산된 `require`처럼 대상을 정할 수 없으면 "찾지 못함"으로 세어 보고서 `metadata.cross_file.by_language`의 `resolution_gap_rate`에 남긴다. `limits.max_cross_file_lookups`는 위험 호출 하나를 판정할 때 다른 파일을 찾아가는 횟수 상한이며, 넘으면 진단으로 남긴다. 결과는 병렬 프로세스 수와 무관하다.
-- 실제 프로젝트에서 확인한 효과: WebGoat의 도우미 함수 안 SQL 삽입 4건을 새로 잡았고, DVWA에서 이스케이프된 입력 7건이 CRITICAL에서 `확인 필요`로 내려갔다. 파일 간 추적으로 달라진 지적의 분류는 `docs/benchmark_results/xfile_js.json`, `xfile_java.json`에 있다.
+- 파일 간 추적을 쓰면 WebGoat의 도우미 함수 안에 있는 SQL 삽입 4건을 더 찾고, DVWA에서 이스케이프된 입력 7건은 CRITICAL이 아니라 `확인 필요`로 낸다. 파일 간 추적으로 달라진 지적의 분류는 `docs/benchmark_results/xfile_js.json`, `xfile_java.json`에 있다.
 - 정제 함수는 프로젝트에 정의되어 있으면 이름이 아니라 본문 동작을 따르고, 외부 라이브러리 함수는 이름으로 판단하되 **도달하는 곳의 문맥(HTML·SQL·셸·경로·URL·LDAP·XPath·헤더)에 유효한 정제만** 인정한다. HTML 이스케이프는 SQL 삽입·명령어 삽입을 막지 못하고, `normalize`·`abspath`는 경로 이탈 검사 없이는 정제로 보지 않는다. 다만 이름이 맞다고 해서 실제로 안전한 것은 아니다(예: 따옴표 없는 숫자 문맥에서의 SQL 이스케이프).
 - 이 결과는 Java에만 해당한다. Python·C/C++·C#의 공개 벤치마크 결과는 §6에 있다.
 - 이 수치를 국정원 인증 도구의 정확도와 비교하거나 감리 증빙으로 쓰면 안 된다.
@@ -129,31 +119,35 @@ Java, JavaScript, Python, C#, Go, Rust, PHP, C/C++ 오픈소스 프로젝트 수
 
 | 구분 | 원본 | 변형 | 위험 미탐 | 정상 오차단 | 판정 변화 | 확인 필요로만 나온 정상 |
 |---|---|---|---|---|---|---|
-| 개발용 검사 30쌍 | 위험 30·정상 30 | 위험 180·정상 180 | 0 | 0 | 0 | 42/210 |
+| 개발용 검사 34쌍 | 위험 34·정상 34 | 위험 204·정상 204 | 0 | 0 | 0 | 42/238 |
 | 평가용 검사 15쌍 | 위험 15·정상 15 | 위험 90·정상 90 | 0 | 0 | 0 | 7/105 |
 
 - 승인 사례(개발용 6·평가용 3)는 위험한 승계 0, 불필요한 재검토 0이다. 출력·억제 사례(개발용 4·평가용 3)는 오처리 0이다.
 - 평가용 사례가 실패하면 엔진을 고치고, 그 사례를 개발용으로 옮긴 뒤, 같은 유형의 새 평가용 사례를 만든다. 옮긴 사례 목록은 `tests/semantic_holdout.py`의 `MOVED_TO_DEV`에 있다.
 - `확인 필요`는 판단을 보류한 것이다. 정상 사례에서는 따로 세고, 위험 변형이 `확인 필요`로만 나오면 잡은 것이 아니라 놓친 것으로 센다.
-- 파일 경계를 넘는 변형 3종은 따로 잰다: ① 외부 입력을 다른 파일의 '그대로 돌려주는 함수'에 통과시키기, ② 두 파일을 거치는 함수 사슬에 통과시키기, ③ 외부 입력을 읽는 일 자체를 다른 파일의 함수로 옮기기. 적용할 수 없는 언어(Python·JavaScript·TypeScript 외)의 사례는 빼고 센다. 위험 변형 개발용 81건·평가용 21건을 모두 잡았고, 정상 변형(개발용 63건·평가용 21건)을 막은 경우는 없다. ③은 호출 지점에 입력이 드러나지 않아 파일 간 추적 없이는 잡을 수 없다.
-- 라이브러리 경계를 넘는 변형 3종도 따로 잰다: ① 외부 입력을 다른 파일 클래스의 메서드로 읽기(`Incoming(request).read_args(key)`, Python만), ② 사전에 넣었다 꺼내기, ③ 문자열 분리·결합으로 다시 만들기. 위험 변형 개발용 78건·평가용 21건을 모두 잡았고 정상 변형(개발용 63건·평가용 21건)을 막은 경우는 없다. 지역 객체의 메서드 추적을 넣기 전에는 ①을 개발용 22건·평가용 7건 모두 놓쳤고, ②·③은 그때도 모두 잡았다.
+- 파일 경계를 넘는 변형 3종은 따로 잰다: ① 외부 입력을 다른 파일의 '그대로 돌려주는 함수'에 통과시키기, ② 두 파일을 거치는 함수 사슬에 통과시키기, ③ 외부 입력을 읽는 일 자체를 다른 파일의 함수로 옮기기. 적용할 수 없는 언어(Python·JavaScript·TypeScript 외)의 사례는 빼고 센다. 위험 변형 개발용 84건·평가용 21건을 모두 잡았고, 정상 변형(개발용 66건·평가용 21건)을 막은 경우는 없다. ③은 호출 지점에 입력이 드러나지 않아 파일 간 추적 없이는 잡을 수 없다.
+- 라이브러리 경계를 넘는 변형 3종도 따로 잰다: ① 외부 입력을 다른 파일 클래스의 메서드로 읽기(`Incoming(request).read_args(key)`, Python만), ② 사전에 넣었다 꺼내기, ③ 문자열 분리·결합으로 다시 만들기. 위험 변형 개발용 78건·평가용 21건을 모두 잡았고 정상 변형(개발용 63건·평가용 21건)을 막은 경우는 없다.
 
-### 4.2 실제 프로젝트 점검 시간과 재현성
+### 4.2 점검 시간과 재현성
 
-오픈소스 Python·TypeScript·Go 프로젝트(파일 1,371개)와 Java·JavaScript 프로젝트(파일 2,940개)를 1.3.0으로 점검했다.
-- 점검 시간은 각각 약 37초, 약 42초다.
-- 에이전트 훅의 세션 함수 색인은 함수 약 1,300개인 프로젝트(이 저장소, juice-shop)에서 약 2~3초, 편집한 파일 하나의 새 중복 대조는 40ms 이하였다.
-- Python 해시 시드를 바꿔도 결과가 같다(2,736건, 같은 목록).
-- 보고서 모순 검사가 두 보고서에서 모순을 찾지 못했다.
+실측 순환 프로젝트 두 개를 `iron-laws check .`로 점검하고, 명령을 실행해서 끝날 때까지의 시간을 쟀다. 3회 실행한 중앙값이다. 메모리는 프로세스 하나가 가장 많이 쓴 양이다.
 
-### 4.3 수정 지시문 판에 따른 AI 수정 결과
+| 프로젝트 | 점검한 파일 | CPU 72개 | CPU 4개로 제한 | 메모리 |
+|---|---:|---:|---:|---:|
+| WebGoat | 829 | 5.8초 | 7.7초 | 약 160MB |
+| juice-shop | 1,002 | 16.3초 | 21.1초 | 약 270MB |
 
-회귀시험 표본 21건(명령 실행·경로 접근·SQL 조립 각 7건)을 두 판의 `fix-prompt` 지시문으로 AI에게 고치게 하고 결과를 비교했다.
+- 에이전트 훅은 세션을 시작할 때 프로젝트의 함수 목록을 만든다. 함수가 1,604개인 이 저장소와 1,246개인 juice-shop에서 약 2초가 걸렸다. 그다음 파일 하나를 고칠 때마다 중복 함수를 찾는 데는 24~31ms가 걸렸다.
+- 폴더 위치, 시간대, 로캘, Python 해시 시드를 바꿔도 결과가 같은지는 `tests/test_determinism.py`가 확인한다.
+
+### 4.3 수정 지시문에 따른 AI 수정 결과
+
+회귀시험 표본 21건(명령 실행·경로 접근·SQL 조립 각 7건)을 두 버전의 `fix-prompt` 지시문으로 AI에게 고치게 하고 결과를 비교했다.
 
 - 1.5.0 지시문: 지적과 고치는 방법
 - 1.6.0 지시문: 위에 더해 금지하는 수정(억제 주석, 시험 삭제, 예외 삼키기, 도우미 함수로 옮기기)과 규칙별 '이렇게 고치지 마세요 / 이렇게 고치세요' 예
 - 수정안은 `benchmarks/fix_loop.py`의 분류로 검증했고, 결함 동작 제거는 확정한 회귀시험을 docker 격리 실행으로 판정했다.
-- AI: Claude Code 2.1.296의 sonnet(도구 끔), 사례·판마다 응답 한 번
+- AI: Claude Code 2.1.296의 sonnet(도구 끔), 사례·지시문마다 응답 한 번
 - 측정 도구 `benchmarks/fix_prompt_ab.py`, 원시 결과 `docs/benchmark_results/fix_prompt_ab.json`
 
 | 지시문 | 해결 | 정적 지적 소멸 | 결함 동작 제거 | 결함 동작 제거(IL-501 / IL-502 / IL-504) | 새 지적 | 판정 불가 |
@@ -161,7 +155,7 @@ Java, JavaScript, Python, C#, Go, Rust, PHP, C/C++ 오픈소스 프로젝트 수
 | 1.5.0 | 13/21 | 18/21 | 14/21 | 7/7 · 4/7 · 3/7 | 1 | 2 |
 | 1.6.0 | 16/21 | 18/21 | 17/21 | 7/7 · 6/7 · 4/7 | 0 | 1 |
 
-사례별로는 3건이 해결로 바뀌었고, 2건은 실패 유형만 바뀌었으며(정적 지적이 남음 ↔ 결함 동작이 남음), 해결에서 실패로 바뀐 사례는 없다. 표본이 작고, 응답을 한 번씩만 받았고, 모델 하나의 결과라서 이 차이를 지시문의 효과로 단정하지 않는다. 명령 실행은 두 판 모두 결함 동작 제거가 절반 남짓으로, 지시문만으로는 풀리지 않는다.
+사례별로는 3건이 해결로 바뀌었고, 2건은 실패 유형만 바뀌었으며(정적 지적이 남음 ↔ 결함 동작이 남음), 해결에서 실패로 바뀐 사례는 없다. 표본이 작고, 응답을 한 번씩만 받았고, 모델 하나의 결과라서 이 차이를 지시문의 효과로 단정하지 않는다. 명령 실행(IL-504)은 1.6.0 지시문으로도 7건 가운데 4건만 결함 동작이 없어졌다. 지시문만으로는 부족하므로 수정한 뒤 `verify-patch`로 확인해야 한다.
 
 ### 4.4 안내물에 따른 AI 수정 결과
 
@@ -213,15 +207,15 @@ uv run python benchmarks/blueprint_ab.py work docs/benchmark_results/blueprint_a
 
 | 프로젝트 | 전체 지적 | 단계 없음 | prototype | launch | production |
 |---|---:|---|---|---|---|
-| WebGoat | 539 | 105 (IL-101 28, IL-501 18, IL-506 15) | 53 (IL-101 28, IL-501 17, IL-102 3) | 102 (IL-101 28, IL-501 17, IL-506 15) | 127 (IL-101 28, ARC-204 22, IL-501 18) |
+| WebGoat | 540 | 106 (IL-101 28, IL-501 18, IL-506 15) | 53 (IL-101 28, IL-501 17, IL-102 3) | 103 (IL-101 28, IL-501 17, IL-506 15) | 128 (IL-101 28, ARC-204 22, IL-501 18) |
 | NodeGoat | 45 | 9 (IL-503 3, IL-101 3, IL-504 1) | 6 (IL-503 3, IL-101 3) | 7 (IL-503 3, IL-101 3, IL-506 1) | 10 (IL-503 3, IL-101 3, OPS-103 1) |
 | juice-shop | 1,282 | 348 (IL-101 288, IL-501 13, IL-302 12) | 313 (IL-101 288, IL-501 13, IL-108 6) | 346 (IL-101 288, IL-501 13, IL-302 12) | 397 (IL-101 288, ARC-204 45, IL-501 13) |
 | spring-petclinic | 17 | 2 (IL-101 1, AI-106 1) | 1 (IL-101 1) | 2 (IL-101 1, OPS-102 1) | 3 (IL-101 1, OPS-102 1, AI-106 1) |
 
-- 저작권 머리말이 있는 JS 파일을 라이브러리 사본으로 보지 않고 점검하므로, WebGoat의 `static/` 아래 라이브러리 파일(`mode-java.js`, `bootstrap-slider.js` 등)에서 LOW 품질 지적이 더 나온다. 배포 파일 이름(`jquery-3.7.1.min.js`, `jquery.form.js`, `backbone-min.js`)은 지금도 건너뛴다. 프로젝트에 라이브러리를 복사해 두었다면 `excludes`에 그 폴더를 넣는다.
+- 이름으로 라이브러리 배포 파일임을 알 수 있는 파일(`jquery-3.7.1.min.js`, `jquery.form.js`, `backbone-min.js`)은 건너뛴다. 저작권 머리말만 있는 파일은 점검한다. 그래서 WebGoat의 `static/` 아래 라이브러리 파일(`mode-java.js`, `bootstrap-slider.js` 등)에서 LOW 품질 지적이 나온다. 프로젝트에 라이브러리를 복사해 두었다면 `excludes`에 그 폴더를 넣는다.
 - prototype은 비밀값과 확정 CRITICAL만 막아 단계 없음보다 적게 막는다. launch는 보안 규칙을 확정 지적만 심각도로 막으므로, 확인 필요 HIGH가 빠지고 운영 필수 항목(OPS-101·102)과 인증 없는 관리 라우트가 더해진다.
 - production의 ARC-204는 기준선 없이 센 값이다. 기준선을 쓰면 기준선에 없던 중복만 막는다.
-- IL-525는 관리 라우트(`admin_route` 표지)일 때만, ARC-207은 `architecture` 계약으로 판정한 위반(`contract` 표지)일 때만 단계 정책이 항상 막는다. 표지 없이 두 규칙을 막으면 juice-shop은 launch에서 IL-525 확인 필요 128건이, WebGoat는 production에서 폴더 이름으로 추정한 ARC-207 60건이 막혔다.
+- IL-525는 관리 라우트(`admin_route` 표지)일 때만, ARC-207은 `architecture` 계약으로 판정한 위반(`contract` 표지)일 때만 단계 정책이 항상 막는다. 나머지는 근거가 약하기 때문이다. 예를 들어 juice-shop의 IL-525 128건 가운데 관리 라우트는 2건이고, WebGoat의 ARC-207 60건은 모두 폴더 이름으로 추정한 것이다.
 
 ## 5. 의존성 권고·성능·AI 공격면 규칙
 
@@ -270,11 +264,11 @@ GitHub 코드 검색에서 "never"를 담은 공개 CLAUDE.md 가운데 포크�
 |---|---|---|---|---|---|---|
 | juice-shop | 1,300 | 1,002 | 1 | 2 | 295 | 0 |
 | NodeGoat | 111 | 80 | 0 | 20 | 11 | 0 |
-| WebGoat | 1,358 | 826 | 10 | 13 | 509 | 0 |
+| WebGoat | 1,358 | 829 | 7 | 13 | 509 | 0 |
 | spring-petclinic | 132 | 101 | 0 | 0 | 31 | 0 |
-| iron-laws | 306 | 302 | 0 | 1 | 3 | 0 |
+| iron-laws | 443 | 438 | 0 | 1 | 4 | 0 |
 
-점검하지 않는 확장자는 대부분 이미지·글꼴·문서 파일이다. 파일 목록 대조는 파일 단위의 분모이며, 분석한 파일 안의 위험 호출을 모두 찾았다는 뜻은 아니다.
+점검하지 않는 확장자는 대부분 이미지·글꼴·문서 파일이다. 이 표는 빠진 파일이 있는지만 확인한다. 분석한 파일 안의 위험 호출을 모두 찾았다는 뜻은 아니다.
 
 Python 위험 모듈의 별칭(`import os as o`), 가져온 이름(`from os import system`), 변수에 담은 함수(`run = os.system` 뒤의 `run(...)`), 상수 이름의 `getattr(os, "system")(...)`, `__import__("os").system(...)`으로 부른 명령 실행도 지적과 근거 장부 지점으로 나온다. `getattr`의 속성 이름이 변수인 경우처럼 호출 대상을 실행 중에 정하는 형태는 찾지 못한다.
 
@@ -315,7 +309,7 @@ Python 위험 모듈의 별칭(`import os as o`), 가져온 이름(`from os impo
 | juice-shop | SQL(sequelize.query) | 3 | 0 |
 | juice-shop | 경로(fs·sendFile·download) | 46 | 0 |
 
-- JavaScript의 SQL 위험 호출 이름(`get`·`all`·`run`·`query`)은 라우터·HTTP·설정 객체에도 있어서, Python 밖의 언어에서는 DB 객체에서 부른 호출과 SQL 실행에만 쓰는 이름만 SQL 지점으로 센다. 이 제한 전 juice-shop의 SQL 지점은 501곳이었고 대부분 `config.get`·`app.get`·`this.http.get`이었다. 제한 뒤 22곳이다.
+- JavaScript의 SQL 위험 호출 이름(`get`·`all`·`run`·`query`)은 라우터·HTTP·설정 객체에도 있어서, Python 밖의 언어에서는 DB 객체에서 부른 호출과 SQL 실행에만 쓰는 이름만 SQL 지점으로 센다. 그래서 `config.get`·`app.get`·`this.http.get` 같은 호출은 빠지고, juice-shop의 SQL 지점은 22곳이다.
 - 정규식 검색도 놓치는 형태가 있으므로 "장부에 없는 곳 0"은 이 정규식 기준이다.
 
 ### 5.8 운영 기본기 규칙(OPS)
@@ -391,24 +385,25 @@ Python 위험 모듈의 별칭(`import os as o`), 가져온 이름(`from os impo
 
 - 사례: §4.1의 위험·정상 짝, 그리고 외부 입력을 읽는 부분을 다른 파일 함수로 옮긴 변형('우회 거부'는 이 변형을 잡은 수)
 - 개발용 사례는 오철칙을 만들며 맞춘 사례라 공정한 비교는 평가용이다.
-- 측정 도구 `benchmarks/compare_tools.py`, 원시 결과 `docs/benchmark_results/compare_tools.json`
+- 측정 도구 `benchmarks/compare_tools.py`, 원시 결과 `docs/benchmark_results/product_competitors.json`
+- 규칙은 Semgrep `p/default`, CodeQL `security-extended`를 썼다.
 
 | 도구 | 평가용 위험 탐지 | 평가용 정상 오탐 | 평가용 우회 거부 | 전체 위험 탐지 | 전체 정상 오탐 | 전체 우회 거부 |
 |---|---|---|---|---|---|---|
-| iron-laws 1.6.0 | 9/9 | 0/9 | 7/7 | 36/36 | 0/36 | 34/34 |
-| semgrep 1.180.0 | 5/9 | 2/9 | 2/7 | 28/36 | 17/36 | 8/34 |
-| codeql 2.27.2 | 0/9 | 1/9 | 0/7 | 19/36 | 11/36 | 19/34 |
+| iron-laws 1.14.0 | 9/9 | 0/9 | 7/7 | 36/36 | 0/36 | 34/34 |
+| semgrep 1.179.0 | 5/9 | 2/9 | 2/7 | 28/36 | 17/36 | 8/34 |
+| codeql 2.27.2 | 2/9 | 1/9 | 0/7 | 21/36 | 15/36 | 19/34 |
 
-사례는 짧은 합성 코드라 프레임워크 연결(Express 앱 생성, Django URL 연결 등)이 빠진 경우가 많다. CodeQL은 이런 연결로 외부 입력을 알아보므로 JavaScript 0건, Java 1건으로 실제보다 낮게 나온다. Semgrep 규칙은 측정 시점의 레지스트리 `p/default`다. 같은 조건에서 각 도구가 어떻게 판정하는지 보여 줄 뿐, 실제 프로젝트에서의 우열을 뜻하지 않는다.
+사례는 짧은 합성 코드라 프레임워크 연결(Express 앱 생성, Django URL 연결 등)이 빠진 경우가 많다. CodeQL은 이런 연결로 외부 입력을 알아보므로 실제 프로젝트보다 낮게 나올 수 있다. 이 표는 같은 조건에서 각 도구가 어떻게 판정하는지 보여 줄 뿐, 실제 프로젝트에서의 우열을 뜻하지 않는다.
 
 ### 6.4 CWE-Bench-Java(실제 오픈소스 CVE)
 
-현재 측정 도구는 집계 범위를 제품 코드 메서드로 고정한다. 데이터셋의 메서드 목록에 제품 코드와 시험 코드가 섞여 있으면 시험 파일 경로를 따로 기록한다. 시험 메서드 라벨만 있는 쪽은 `test_methods_only`로 집계한다. 제품 메서드의 위치를 일부만 찾거나 대상 파일을 분석하지 못하면 `coverage_gap`으로 집계한다.
+측정 도구는 제품 코드의 메서드만 센다. 데이터셋의 메서드 목록에 제품 코드와 시험 코드가 섞여 있으면 시험 파일 경로를 따로 기록한다. 시험 메서드 라벨만 있는 쪽은 `test_methods_only`로 집계한다. 제품 메서드의 위치를 일부만 찾거나 대상 파일을 분석하지 못하면 `coverage_gap`으로 집계한다.
 
 - 데이터: CWE-Bench-Java 커밋 `afe0ebd0adc237abb46255f9cd479b1d71819136`(사례 120개)
 - 측정 도구 `benchmarks/cwe_bench_java.py`, 원시 결과 `docs/benchmark_results/cwe_bench_java.json`(기본 설정)과 `cwe_bench_java_public_api.json`(공개 API 모드)
 - 사례마다 취약한 커밋과 고친 커밋의 프로젝트 전체를 점검한다. 데이터가 지목한 취약 메서드 안에 해당 규칙(CWE-22 → IL-502, CWE-78 → IL-504, CWE-79 → IL-505, CWE-94 → IL-503)의 지적이 있으면 취약한 쪽은 TP, 고친 쪽은 FP로 센다.
-- 커밋을 받지 못했거나 지목한 메서드를 찾지 못한 쪽은 TN·FN에 넣지 않고 '분석하지 못함'으로 따로 센다. 짧은 해시로 적힌 커밋(cxf, activemq, nifi의 고친 쪽)은 저장소 이력에서 전체 해시를 찾아 받는다. 지금 남은 '분석하지 못함'은 모두 지목한 메서드를 찾지 못한 경우다.
+- 커밋을 받지 못했거나 지목한 메서드를 찾지 못한 쪽은 TN·FN에 넣지 않고 '분석하지 못함'으로 따로 센다. 짧은 해시로 적힌 커밋(cxf, activemq, nifi의 고친 쪽)은 저장소 이력에서 전체 해시를 찾아 받는다. 표의 '분석하지 못함'은 모두 지목한 메서드를 찾지 못한 경우다.
 - 확정은 확정 지적만, 전체는 `확인 필요`까지 센 결과다.
 
 ```bash
@@ -512,6 +507,24 @@ uv run python benchmarks/artifact_ab.py work docs/benchmark_results/artifact_ab.
   --ai-cmd="claude -p --agents '{\"fixer\":{\"description\":\"코드 수정 보조자\",\"prompt\":\"파일과 셸을 쓰지 않는다. 고친 파일 전체를 하나의 python 코드 블록으로만 출력한다.\",\"tools\":[]}}' --agent fixer --no-session-persistence --model sonnet" --runner=docker
 ```
 
-### 처리 시간
+점검 시간과 편집 훅의 응답 시간은 `benchmarks/product_acceptance.py`로 잰다.
 
-처리 시간은 같은 장비·같은 저장소에서 작업 프로세스 수를 고정하고 3회 반복한 중앙값이다(`benchmarks/bench_common.py`의 `timed_scan`). flask(약 5천 파일)는 5.4초, WebGoat는 9.3초이고, 최대 메모리는 약 80~120MB다.
+```bash
+uv run python -m benchmarks.product_acceptance performance <프로젝트> --cache-dir <저장소 밖 폴더> --impact-since HEAD~1 --batch
+uv run python -m benchmarks.product_acceptance hook <프로젝트> <편집할 파일>
+uv run python -m benchmarks.product_acceptance holdout <평가 목록.json>
+```
+
+- `performance`는 전체 점검과 `--cache-dir`·`--impact-since`를 쓴 점검을 30회씩 번갈아 실행해 시간(p50·p95), 최대 메모리, 두 결과가 같은지를 기록한다. `--batch`를 주면 배치 모드도 잰다. 결과 JSON은 `review-bundle --performance-evidence`로 첨부할 수 있다.
+- `hook`은 편집 훅이 응답할 때까지의 시간을 잰다.
+- `holdout`은 직접 만든 평가 목록으로 정밀도와 재현율을 낸다. 목록의 `cases`에는 사례마다 `id`, `split`(`development`·`holdout`), `family`, `pair`, `project`, `file`, `vulnerable`, `rules`를 적는다. `project`는 목록 파일이 있는 폴더 아래의 경로이고, 같은 `family`를 두 `split`에 함께 넣을 수 없다.
+
+CWE-Bench-Java는 오래 걸리므로 범위와 시간을 줄여 실행할 수 있다.
+
+```bash
+uv run python benchmarks/cwe_bench_java.py <폴더> afe0ebd0adc237abb46255f9cd479b1d71819136 <작업 폴더> --fetch --cwe CWE-022 --jobs 8 --scan-workers 2 --case-timeout 240 cwe-22.json
+```
+
+- `--case-timeout`은 사례 하나의 수정 전후 점검을 합친 제한 시간(초)이다. 시간이 넘으면 끝나지 않은 쪽만 `case_timeout`으로 남긴다.
+- `--target-rules-only`는 채점할 CWE에 해당하는 규칙만 실행한다.
+- 서로 다른 실행의 결과를 비교할 때는 `--java-home`으로 같은 JDK를 지정한다.

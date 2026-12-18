@@ -10,9 +10,9 @@
 - `schema_version`은 `주.부` 형식이다. 현재 `1.10`이다.
 - 키를 **추가**하면 부 버전을 올린다. 소비하는 쪽은 모르는 키를 무시해야 한다.
 - 키를 **삭제하거나 의미를 바꾸면** 주 버전을 올리고 CHANGELOG에 알린다. 주 버전이 같으면 기존 키는 유지된다.
-- 판마다 무엇을 추가했는지:
+- 버전마다 추가한 키:
 
-  | 판 | 추가한 것 |
+  | 버전 | 추가한 것 |
   |---|---|
   | 1.10 | 지적의 `tags`(판정 세부 표지: `admin_route` 관리 라우트, `contract` 구조 계약 위반), `metadata.stage_policy`(설정의 `stage`에 따른 차단 정책: `always_block_rules`(`규칙#표지` 항목은 그 표지가 있는 지적만 막는다), `block_confirmed_critical`, `threshold`, `threshold_layers`, `threshold_confirmed_only`), `metadata.stage_advisory_count`(fail_on 이상이지만 단계 정책 때문에 막지 않은 지적 수). 둘 다 `stage`를 정했을 때만 있다. 진단 종류 `stage` |
   | 1.9 | `metadata.routes.rows[].kind`(라우트 종류 auth_flow·admin·normal, 관리 라우트 행 포함), `metadata.tenancy`(조회문별 소속 확인 표), `metadata.eol`(지원 종료 판정 표와 자료 출처), `execution.reference_data`(판정에 쓴 외부 자료의 기준일과 지문), `execution.cost.counters`(매퍼 문장 수·미해석 매퍼 호출 수) |
@@ -88,7 +88,7 @@
 
 ## 감리 대응 보고서 (`audit --format mois-report`)
 - 행안부 구현단계 49개 항목별 점검 규칙, 지적 수, 잔존(억제 주석의 사유·만료일, 승인 기록), 상태, 미점검 사유를 담는다.
-- 출력 파일 확장자로 형식을 정한다: `.md`(기본), `.docx`(선택 의존성 `iron-laws[docx]`), `.hwpx`(선택 의존성 `iron-laws[hwpx]`).
+- 출력 파일의 확장자로 형식을 정한다. `.md`(기본), `.docx`(선택 항목 `docx` 설치 필요), `.hwpx`(선택 항목 `hwpx` 설치 필요).
 
 ## SBOM·VEX
 - `sbom --format cyclonedx`는 CycloneDX 1.6 JSON, `--format spdx`는 SPDX 2.3 JSON이다. 구성요소는 package URL로 적고, 의존 관계는 잠금 파일이 알려 주는 버전 단위 관계만 쓴다.
@@ -107,10 +107,10 @@
 한 줄이 JSON 하나이며 추가 전용이다. `kind`(approve / revoke / forget), `seq`, `prev`·`hash`(앞 줄을 이어받는 해시), `finding`(규칙·버전·경로·함수·지문), `reason`, `reviewer`(인증되지 않은 표기), `expires`, `policy`(승인 당시 정책 해시), `flow`, `dependencies`(의존성 지문), `receipt_digest`, `minutes`. 코드 원문과 비밀값은 담지 않는다.
 
 ## 회귀시험 명세 (`regression propose`)
-`family`(command / path / sql), `target`(모듈·함수·파일), `source`(request 또는 매개변수), `input`(payload·benign), `expect`, `call_args`, `fake_sink`, `review_notes`, `confirmed`. `confirmed: true`인 명세만 검증에 쓰인다. `input.variants`(1.3)는 같은 결함을 건드리는 다른 입력이며, 시험 입력 하나만 막는 수정을 가려내는 데 쓴다([PATCH_VERIFICATION.md](PATCH_VERIFICATION.md)).
+`family`(command / path / sql / ssrf / xss), `target`(모듈·함수·파일), `source`(request 또는 매개변수), `input`(payload·benign), `expect`, `call_args`, `fake_sink`, `review_notes`, `confirmed`. `confirmed: true`인 명세만 검증에 쓰인다. `input.variants`(1.3)는 같은 결함을 건드리는 다른 입력이며, 시험 입력 하나만 막는 수정을 가려내는 데 쓴다([PATCH_VERIFICATION.md](PATCH_VERIFICATION.md)).
 
 ## 검토 묶음 (`review-bundle --format json`)
-`schema`(`iron-laws.review-bundle/1`), `run`, `counts`(keep·invalidate·undeterminable·resolved·revoked), `changed_premises[]`(`kind`: file / premise / policy), `approvals[]`(`decision`, `why_changed`, `why_kept`, `boundaries`, `evidence`: 승인·지적·지문·검증 기록 ID와 기록된·현재 정책), `actions[]`, `gaps[]`, `reproduction`, `caveat`. 같은 입력이면 같은 묶음이 나온다.
+`schema`(`iron-laws.review-bundle/1`), `run`, `counts`(keep·invalidate·undeterminable·resolved·revoked), `changed_premises[]`(`kind`: file / premise / policy), `approvals[]`(`decision`, `why_changed`, `why_kept`, `boundaries`, `evidence`: 승인·지적·지문·검증 기록 ID와 기록된·현재 정책), `actions[]`, `gaps[]`, `findings[]`(비교에 쓰는 지적의 ID·확신도·근거), `reproduction`, `caveat`. `--impact-since`를 주면 `impact`, `tenancy`를 설정한 Java 프로젝트면 `access_trace`, `--compare-to`를 주면 `replay`(`reproduced`, `differences`)가 더해진다. 같은 입력이면 같은 묶음이 나온다.
 
 ## 점검 계측 (`--metrics`)
 한 줄이 JSON 하나다. `schema`(`iron-laws.metrics/1`), `at`, `command`, `tool_version`, `run_id`, `elapsed_s`, `scan_status`, `files_scanned`, `findings`(건수), `contract`(상태·범위 안 지점 수·공백 수·`unknown_rate`), `approvals`, `review_queue_size`, `diagnostics`(건수), `passed`, `trust`(`analysis_unknown_rate`·평가한 조합 수·미검증 조합 수·미검증 비율·상한 초과 수). 경로·코드·메시지·이름은 담지 않으며 기본은 꺼짐이다.
@@ -129,4 +129,4 @@
 | `/metadata/repo_relative_prefix` | 저장소 안에서 점검 대상까지의 상대 경로 |
 | `/metadata/config_source` | 설정 파일의 경로 표시 |
 
-작업 경로·시간대·언어 설정·해시 씨앗·병렬 처리 여부(파일 300개 이상)를 바꿔도 이 문자열은 같다(`tests/test_determinism.py`).
+작업 경로·시간대·언어 설정·해시 씨앗·병렬 처리 여부를 바꿔도 이 문자열은 같다(`tests/test_determinism.py`).

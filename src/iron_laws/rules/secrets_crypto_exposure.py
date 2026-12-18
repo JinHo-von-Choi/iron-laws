@@ -241,9 +241,7 @@ class ResponseSecretRule(BaseRule):
         """단순 클래스 이름 → [(필드 이름, 줄, 숨김 여부)]"""
         classes: dict[str, list[tuple[str, int, bool]]] = {}
         for src in project.by_lang(Lang.JAVA, Lang.KOTLIN):
-            for node in src.nodes:
-                if node.type not in ("class_declaration", "record_declaration"):
-                    continue
+            for node in src.nodes_of("class_declaration", "record_declaration"):
                 name = node.child_by_field_name("name")
                 body = node.child_by_field_name("body")
                 if name is None or body is None:

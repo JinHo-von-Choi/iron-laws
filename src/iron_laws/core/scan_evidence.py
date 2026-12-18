@@ -19,7 +19,7 @@ from iron_laws.core.models import (
 )
 from iron_laws.core.redaction import redact_text
 from iron_laws.core.scan_constants import tool_version
-from iron_laws.engine.ast_tools import iter_functions
+from iron_laws.engine.ast_tools import function_spans
 from iron_laws.engine.source import SourceFile
 
 
@@ -68,6 +68,8 @@ class ScanEvidenceBuilder:
                 policy_changed=self._contract_changed(),
                 lookup_budget=self.config.limits.max_cross_file_lookups,
                 rules=self.rules if self.config.policies.ledger_include_spec_points else None,
+                callers=self._callers,
+                workers=self._file_workers,
             )
         )
         self._note_spec_scope(ledger)
@@ -149,14 +151,14 @@ class ScanEvidenceBuilder:
         by_path = {s.path.as_posix(): s for s in sources}
         sensitive = {rule.rule_id for rule in self.rules if rule.sensitive_snippet}
         occurrences: Counter[tuple[str, str, str, str]] = Counter()
-        function_cache: dict[str, list] = {}
+        function_cache = self._function_spans
         for v in sorted(violations, key=lambda x: (x.file_path.as_posix(), x.line_number, x.rule_id)):
             path = v.file_path.as_posix()
             src = by_path.get(path)
             scope = ""
             if src is not None and src.lang is not None:
                 if path not in function_cache:
-                    function_cache[path] = [(f.start_line, f.end_line, f.name) for f in iter_functions(src)]
+                    function_cache[path] = function_spans(src)
                 spans = [(e - s, name) for s, e, name in function_cache[path] if s <= v.line_number <= e]
                 scope = min(spans)[1] if spans else ""
             shape = self_shape(src, v, sensitive)

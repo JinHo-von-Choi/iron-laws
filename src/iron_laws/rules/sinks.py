@@ -76,9 +76,7 @@ def _assignment_calls(src: SourceFile) -> list[Call]:
 
     def build() -> list[Call]:
         found = []
-        for node in src.nodes:
-            if node.type not in ASSIGNMENT_SINK_TYPES:
-                continue
+        for node in src.nodes_of(*sorted(ASSIGNMENT_SINK_TYPES)):
             left, right = node.child_by_field_name("left"), node.child_by_field_name("right")
             if left is not None and right is not None and left.type in ("member_access_expression", "field_expression", "member_expression"):
                 found.append(Call(node, src.text_of(left), [right]))
@@ -186,17 +184,29 @@ def _calls_inside(calls: list[Call], fn: Func) -> list[Call]:
 MAX_CHAIN_DEPTH = 4
 
 
+def _helper_arguments(src: SourceFile, call: Call) -> list[tuple[SourceFile, Func, Node, str]]:
+    """호출이 프로젝트의 함수에 닿을 때 (함수 파일, 함수, 리터럴이 아닌 인자, 받는 매개변수 이름). 싱크 규칙마다 같은 호출을 다시 찾지 않도록 기억한다"""
+    cache: dict[int, list[tuple[SourceFile, Func, Node, str]]] = src.memo("helper_arguments", dict)
+    found = cache.get(call.node.id)
+    if found is None:
+        found = cache[call.node.id] = []
+        for hsrc, fn in resolve_any(src, call.callee, len(call.args), at=call.node):
+            params = [p for p in fn.params if hsrc.text_of(p) not in ("self", "cls")]
+            for param, arg in zip(params, call.args, strict=False):
+                name = param_name(hsrc, param)
+                if name and not is_literal(arg):
+                    found.append((hsrc, fn, arg, name))
+    return found
+
+
 def _helper_entries(src: SourceFile, calls: list[Call], cli: bool, ctx: Ctx, seeds: frozenset[str] = frozenset(), confined: "SkipCheck | None" = None):
     """calls 중 인자가 오염된 채 프로젝트의 도우미 함수로 넘어가는 (호출, 인자, 함수 파일, 함수, 매개변수) 조합.
     confined가 참인 인자(호출하는 곳에서 이미 검사를 거친 값)는 따라가지 않는다"""
     found = []
     for call in calls:
-        for hsrc, fn in resolve_any(src, call.callee, len(call.args), at=call.node):
-            params = [p for p in fn.params if hsrc.text_of(p) not in ("self", "cls")]
-            for param, arg in zip(params, call.args, strict=False):
-                name = param_name(hsrc, param)
-                if name and not is_literal(arg) and is_tainted(src, arg, cli, seeds, ctx) and not (confined is not None and confined(src, call, arg, Flow.TAINTED)):
-                    found.append((call, arg, hsrc, fn, name))
+        for hsrc, fn, arg, name in _helper_arguments(src, call):
+            if is_tainted(src, arg, cli, seeds, ctx) and not (confined is not None and confined(src, call, arg, Flow.TAINTED)):
+                found.append((call, arg, hsrc, fn, name))
     return found
 
 

@@ -47,6 +47,9 @@ class BaseRule(ABC):
     plain: str = ""
     how_to_fix: str = ""
     config: IronLawsConfig | None = None
+    # check_project를 따로 돌려도 되는 규칙의 묶음 이름. 라우트·매퍼·project.cache를 함께 쓰는 규칙은 빈 문자열로 두어 본 프로세스에서 돌린다
+    project_group: str = ""
+    collects_facts: bool = False  # 참이면 file_facts로 파일마다 뽑은 자료를 check_project가 모아 판정한다
 
     def public_values(self, line: str) -> set[str]:
         """sensitive_snippet 규칙이 가리지 않고 보여 줄 따옴표 안 값. 비밀이 아님을 규칙이 확인한 값만 돌려준다."""
@@ -65,6 +68,10 @@ class BaseRule(ABC):
 
     def check(self, src: SourceFile) -> list[Violation]:
         """파일 단위 검사 후 위반 사항 리스트 반환. 프로젝트 단위 규칙은 구현하지 않아도 된다."""
+        return []
+
+    def file_facts(self, src: SourceFile, config: IronLawsConfig) -> list:
+        """check_project가 이 파일에서 읽을 자료. 작업 프로세스에서 만들어 옮기므로 구문 트리 노드를 담지 않는다."""
         return []
 
     def check_project(self, project: ProjectContext) -> list[Violation]:

@@ -5,15 +5,12 @@
 """
 
 import hashlib
-import multiprocessing
 import os
 import re
 import sys
 import time
 from collections import Counter
 from collections.abc import Callable
-from concurrent.futures import ProcessPoolExecutor
-from concurrent.futures.process import BrokenProcessPool
 from pathlib import Path, PurePosixPath
 
 try:  # Windows에는 resource가 없다
@@ -27,6 +24,8 @@ from iron_laws.core.config import InputPathError, IronLawsConfig, load_config
 from iron_laws.core.contract import Contract, default_contract
 from iron_laws.core.impact import ImpactInput, impact_scope
 from iron_laws.core.ledger import build_ledger as build_ledger
+from iron_laws.core.ledger import merge_callers
+from iron_laws.core.ledger_values import CallerMap
 from iron_laws.core.masking import mask_secrets
 from iron_laws.core.models import (
     AuditReport,
@@ -47,7 +46,15 @@ from iron_laws.core.redaction import (
     redact_text,
 )
 from iron_laws.core.rule_cache import RULES as CACHEABLE_FILE_RULES
-from iron_laws.core.rule_cache import CacheConfig, RuleCache
+from iron_laws.core.rule_cache import CacheConfig
+from iron_laws.core.rule_runner import (
+    BrokenProcessPool,
+    RuleJob,
+    RuleResults,
+    run_parallel,
+    run_project_rules,
+    run_serial,
+)
 from iron_laws.core.scan_constants import SEVERITY_ORDER as SEVERITY_ORDER
 from iron_laws.core.scan_constants import tool_version as tool_version
 from iron_laws.core.scan_evidence import ScanEvidenceBuilder
@@ -57,10 +64,10 @@ from iron_laws.core.scan_options import ScanOptions
 from iron_laws.core.scan_result import ScanResultBuilder, ScanResultInputs
 from iron_laws.core.suppress import Directive, FileSuppressions, parse_suppressions
 from iron_laws.core.trusted_ref import TrustedRef
+from iron_laws.core.workers import fewer_collections
 from iron_laws.engine import xfile
 from iron_laws.engine.project import ProjectContext
 from iron_laws.engine.source import SourceFile
-from iron_laws.rules.base import BaseRule
 from iron_laws.rules.catalog import all_rule_classes, get_active_rules
 
 PARALLEL_MIN_FILES = 50
@@ -68,78 +75,6 @@ MAX_WORKERS = 32
 SUPPRESS_MARKER = "iron-laws:"
 
 
-
-
-def _safe_error_text(error: Exception) -> str:
-    """예외 메시지에는 소스 줄이 섞일 수 있어 비밀 후보(따옴표 값·대입 값·긴 토큰)를 가리고 길이를 제한한다."""
-    return limit(mask_secrets(redact_text(f"{type(error).__name__}: {error}")), 200)
-
-
-def _check_file(src: SourceFile, rules: list[BaseRule], cache: RuleCache | None = None) -> tuple[list[Violation], list[Diagnostic]]:
-    """한 파일에 파일 단위 규칙을 적용한다. 규칙 하나가 실패해도 나머지는 계속하고, 실패는 진단으로 남긴다."""
-    violations: list[Violation] = []
-    diagnostics: list[Diagnostic] = []
-    path = src.path.as_posix()
-    for rule in rules:
-        if not rule.checks_file(src):
-            continue
-        try:
-            violations.extend(cache.check(src, rule) if cache is not None else rule.check(src))
-        except Exception as e:  # 규칙 오류가 점검 전체를 막지 않게 하되, 점검이 불완전했음을 보고서에 남긴다
-            diagnostics.append(
-                Diagnostic(
-                    kind="rule_error",
-                    severity="error",
-                    file_path=path,
-                    message=f"{rule.rule_id} 규칙 실행 중 오류로 이 파일의 해당 점검이 이루어지지 않았습니다: {_safe_error_text(e)}",
-                )
-            )
-    try:
-        has_error = src.root is not None and src.root.has_error
-    except Exception as e:  # 파서 오류도 점검 불완전으로 기록한다
-        has_error = False
-        diagnostics.append(Diagnostic(kind="parse", severity="error", file_path=path, message=f"구문 분석 실패: {_safe_error_text(e)}"))
-    if has_error:
-        diagnostics.append(
-            Diagnostic(kind="parse", severity="warning", file_path=path, message="구문 오류가 있어 이 파일의 분석이 부정확할 수 있습니다")
-        )
-    return violations, diagnostics
-
-
-
-def _check_project_rule(rule: BaseRule, project: ProjectContext) -> tuple[list[Violation], list[Diagnostic]]:
-    violations: list[Violation] = []
-    diagnostics: list[Diagnostic] = []
-    try:
-        violations.extend(rule.check_project(project))
-    except Exception as error:
-        diagnostics.append(Diagnostic(kind="rule_error", severity="error", message=f"{rule.rule_id} 프로젝트 단위 점검 중 오류: {_safe_error_text(error)}"))
-    return violations, diagnostics
-
-
-def _scan_chunk(config_data: dict, items: list[tuple[str, str, bool]], cache_config: CacheConfig | None = None) -> tuple[list[Violation], list[Diagnostic], int, set, set, set, tuple[int, int]]:
-    """작업 프로세스에서 파일 단위 규칙을 실행한다. 파일 간 해석 통계(한도 도달 수, 해석한 호출)도 함께 돌려준다."""
-    config = IronLawsConfig(**config_data)
-    rules = get_active_rules(
-        enabled=config.enabled_rules, disabled=config.disabled_rules, config=config, scan=scan_examples
-    )
-    violations: list[Violation] = []
-    diagnostics: list[Diagnostic] = []
-    index = xfile.get_index()
-    cache = RuleCache(cache_config) if cache_config is not None else None
-    before = index.limit_hits if index else 0
-    for rel, content, in_test in items:
-        src = SourceFile(Path(rel), content, is_test=in_test)
-        found, diags = _check_file(src, rules, cache)
-        violations.extend(found)
-        diagnostics.extend(diags)
-        src.release()
-    stats = (cache.hits, cache.misses) if cache is not None else (0, 0)
-    if cache is not None:
-        cache.finish()
-    if index is None:
-        return violations, diagnostics, 0, set(), set(), set(), stats
-    return violations, diagnostics, index.limit_hits - before, set(index.resolved_keys), set(index.limit_keys), set(index.gap_keys), stats
 
 
 def _cross_file_by_language(index: xfile.ProjectIndex | None, sources: list[SourceFile]) -> dict[str, dict[str, int]]:
@@ -235,6 +170,10 @@ class AuditScanner(ScanFileReader, ScanEvidenceBuilder, ScanResultBuilder):
         self._phases: dict[str, float] = {}
         self._cost: ScanCost | None = None
         self._routes: list[dict] = []
+        self._project: ProjectContext | None = None
+        self._callers: CallerMap | None = None
+        self._function_spans: dict[str, list[tuple[int, int, str]]] = {}  # 파일 → 함수의 (첫 줄, 끝 줄, 이름)
+        self._file_workers = 1
         self._counters: dict[str, int] = {}
         self._eol = None
         self._tenancy: list[dict] | None = None
@@ -331,76 +270,32 @@ class AuditScanner(ScanFileReader, ScanEvidenceBuilder, ScanResultBuilder):
         return kept, suppressed
 
     # -- 규칙 실행 --
-    def _run_file_rules_serial(self, sources: list[SourceFile]) -> list[Violation]:
-        violations: list[Violation] = []
-        cache = RuleCache(self.file_cache) if self.file_cache is not None else None
-        for src in sources:
-            found, diags = _check_file(src, self.rules, cache)
-            violations.extend(found)
-            self._diagnostics.extend(diags)
-            src.release()
-        self._file_cache_stats = (cache.hits, cache.misses) if cache is not None else (0, 0)
-        if cache is not None:
-            cache.finish()
-        return violations
-
-    def _run_file_rules(self, sources: list[SourceFile]) -> list[Violation]:
+    def _run_file_rules(self, sources: list[SourceFile]) -> RuleResults:
+        """파일 단위 규칙을 돌린다. 나눠 돌릴 때는 프로젝트 단위 규칙도 함께 끝내 결과에 담는다."""
         limits = self.config.limits
         worker_cap = limits.max_workers if limits.max_workers is not None else MAX_WORKERS
         min_files = limits.parallel_min_files if limits.parallel_min_files is not None else PARALLEL_MIN_FILES
         workers = min(os.cpu_count() or 1, worker_cap)
-        parallel_ok = sys.platform.startswith("linux") and len(sources) >= min_files
+        parallel_ok = sys.platform.startswith("linux") and len(sources) >= min_files and workers > 1
         cached_profile = self.file_cache is not None and all(rule.rule_id in CACHEABLE_FILE_RULES for rule in self.rules)
-        if not parallel_ok or workers < 2 or cached_profile:
-            self._file_workers = 1
-            started = time.monotonic()
-            result = self._run_file_rules_serial(sources)
-            self._phases["file_rules"] = time.monotonic() - started
-            return result
-
-        self._file_workers = workers
-        items = [(s.path.as_posix(), s.text, s.is_test) for s in sources]
-        size = -(-len(items) // (workers * 4))
-        chunks = [items[i : i + size] for i in range(0, len(items), size)]
-        config_data = self.config.model_dump(mode="json")
-        started = time.monotonic()
+        job = RuleJob(sources, self.rules, self._project, self.file_cache)
+        self._file_workers = workers if parallel_ok and not cached_profile else 1
+        if self._file_workers == 1:
+            return run_serial(job)
         try:
-            with ProcessPoolExecutor(
-                max_workers=workers, mp_context=multiprocessing.get_context("fork")
-            ) as pool:
-                results = list(pool.map(_scan_chunk, [config_data] * len(chunks), chunks, [self.file_cache] * len(chunks)))
+            return run_parallel(job, workers)
         except BrokenProcessPool:
             self._file_workers = 1
             self._skipped.append({"path": "(병렬 처리)", "reason": "작업 프로세스 오류로 순차 처리로 전환"})
             self._diagnostics.append(
                 Diagnostic(kind="worker", severity="warning", message="병렬 처리 중 작업 프로세스가 중단되어 순차 처리로 처음부터 다시 점검했습니다. 결과는 완전합니다.")
             )
-            result = self._run_file_rules_serial(sources)
-            self._phases["file_rules"] = time.monotonic() - started
-            return result
-        self._phases["file_rules"] = time.monotonic() - started
-        violations: list[Violation] = []
-        index = xfile.get_index()
-        hits = misses = 0
-        for found, diags, limit_hits, resolved_keys, limit_keys, gap_keys, cached in results:
-            violations.extend(found)
-            self._diagnostics.extend(diags)
-            hits += cached[0]
-            misses += cached[1]
-            if index is not None:
-                index.limit_hits += limit_hits
-                index.resolved_keys |= resolved_keys
-                index.limit_keys |= limit_keys
-                index.gap_keys |= gap_keys
-        self._file_cache_stats = (hits, misses)
-        return violations
+            return run_serial(job)
 
     def _run_rules(self, sources: list[SourceFile]) -> list[Violation]:
         # 파일 간 색인은 장부 작성까지 유지한다. scan()이 끝나기 전에 지우지 않는다
         xfile.set_index(xfile.ProjectIndex.build(sources, self.config.limits.max_cross_file_lookups, self.root_path))
-        violations = self._run_file_rules(sources)
-        project_started = time.monotonic()
-        project = ProjectContext(
+        project = self._project = ProjectContext(
             root=self.root_path,
             files=sources,
             config=self.config,
@@ -408,11 +303,21 @@ class AuditScanner(ScanFileReader, ScanEvidenceBuilder, ScanResultBuilder):
             gitignore_patterns=self._load_gitignore(),
             baseline_routes=self.baseline.routes if self.baseline is not None else None,
         )
-        for rule in self.rules:
-            project_findings, diagnostics = _check_project_rule(rule, project)
-            violations.extend(project_findings)
+        results = self._run_file_rules(sources)
+        started = time.monotonic()
+        remaining = [n for n in range(len(self.rules)) if n not in results.project]
+        results.project.update(run_project_rules(RuleJob(sources, self.rules, project), remaining))
+        self._phases.update(results.phases)
+        self._phases["project_rules"] = results.phases.get("project_rules", 0.0) + time.monotonic() - started
+        self._file_cache_stats = (results.cache_hits, results.cache_misses)
+        for number, outline in results.outlines.items():
+            sources[number].__dict__.setdefault("code_text", outline.code_text)
+            self._function_spans[sources[number].path.as_posix()] = outline.functions
+        self._callers = merge_callers(results.callers[n] for n in range(len(sources))) if results.callers is not None else None
+        violations: list[Violation] = []
+        for found, diagnostics in [results.files[n] for n in range(len(sources))] + [results.project[n] for n in range(len(self.rules))]:
+            violations.extend(found)
             self._diagnostics.extend(diagnostics)
-        self._phases["project_rules"] = time.monotonic() - project_started
         reports = collect_project_reports(project, self.baseline is not None)
         self._routes, self._tenancy, self._eol, self._counters = reports.routes, reports.tenancy, reports.eol, reports.counters
         self._access_trace = reports.access_trace
@@ -505,9 +410,11 @@ class AuditScanner(ScanFileReader, ScanEvidenceBuilder, ScanResultBuilder):
 
 
 
+    @fewer_collections()
     def scan(self) -> AuditReport:
         self._skipped = []
         self._diagnostics = []
+        self._function_spans = {}
         self._all_paths = set()
         self._excluded_files = Counter()
         self._excluded_dirs = Counter()

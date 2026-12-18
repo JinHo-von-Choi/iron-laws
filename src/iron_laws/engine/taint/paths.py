@@ -1,4 +1,5 @@
 import re
+from bisect import bisect_left
 
 from tree_sitter import Node
 
@@ -180,6 +181,10 @@ def _path_hit(path: str, whole_use: bool, names: set[str]) -> bool:
 
 def dead_ternary_ranges(src: SourceFile, node: Node) -> list[tuple[int, int]]:
     """node 안에서 조건이 상수인 조건식의 실행되지 않는 갈래(바이트 범위)"""
+    starts = src.memo("ternary_starts", lambda: [n.start_byte for n in src.nodes if n.type in ("ternary_expression", "conditional_expression")])
+    at = bisect_left(starts, node.start_byte)
+    if at == len(starts) or starts[at] >= node.end_byte:
+        return []  # 이 범위에 조건식이 없다
     found: list[tuple[int, int]] = []
     stack = [node]
     while stack:

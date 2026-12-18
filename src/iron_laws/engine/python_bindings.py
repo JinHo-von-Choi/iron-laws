@@ -185,11 +185,16 @@ def binding_index(src: SourceFile) -> BindingIndex | None:
     return src.memo('python_bindings', build)
 
 
+def _imports_sink_module(src: SourceFile) -> bool:
+    """위험 모듈을 가져오거나 동적 import를 쓰는 파일인지. 호출마다 본문을 다시 훑지 않도록 파일당 한 번만 구한다."""
+    return src.memo('imports_sink_module', lambda: SINK_IMPORT_RE.search(src.text) is not None)
+
+
 def canonical_callee(src: SourceFile, callee: str, line: int) -> str:
     """위험 모듈의 별칭·가져온 이름·변수에 담은 함수·getattr·__import__로 부른 호출을 모듈 경로로 바꾼다
     (o.system, system, run = os.system 뒤의 run, getattr(os, "system"), __import__("os").system → os.system).
     그 줄에서 이름이 다른 값으로 다시 묶였으면 바꾸지 않는다. getattr의 속성 이름이 상수가 아니면 바꾸지 않는다."""
-    if not SINK_IMPORT_RE.search(src.text):
+    if not _imports_sink_module(src):
         return callee
     dynamic = DYNAMIC_IMPORT_CALLEE.match(callee)
     if dynamic and dynamic.group(1) in SINK_MODULES:

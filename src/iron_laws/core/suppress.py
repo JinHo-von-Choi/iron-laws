@@ -244,6 +244,8 @@ def _comment_texts(src: SourceFile) -> list[tuple[int, str]]:
 def parse_suppressions(src: SourceFile, today: date | None = None) -> FileSuppressions:
     today = today or date.today()
     result = FileSuppressions()
+    if "iron-laws:" not in src.text:
+        return result  # 억제 지시문이 없는 파일은 구문 분석까지 가지 않는다
     for idx, text in _comment_texts(src):
         m = SUPPRESS_RE.search(text)
         if not m:

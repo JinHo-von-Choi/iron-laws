@@ -124,7 +124,7 @@ def imports(src: SourceFile) -> dict[str, tuple[str, str | None]]:
 
     def build_table() -> dict[str, tuple[str, str | None]]:
         table: dict[str, tuple[str, str | None]] = {}
-        for node in src.nodes:
+        for node in src.nodes_of("import_from_statement", "import_statement"):
             if node.type == "import_statement":
                 for child in node.named_children:
                     if child.type == "aliased_import":

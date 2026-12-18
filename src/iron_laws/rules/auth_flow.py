@@ -333,6 +333,7 @@ class LoginStateRule(BaseRule):
 RESET_CALL = re.compile(r"(?i)^(?:reset|clear|init|initialize)\w*(?:fail|lock|attempt|retry)\w*$|^unlock\w*$")
 FAIL_SETTER = re.compile(r"(?i)^set\w*(?:fail|attempt|retry)\w*$")
 LOCK_SETTER = re.compile(r"(?i)^set\w*lock\w*$")
+RESET_WORDS = ("fail", "lock", "attempt", "retry")  # 위 세 패턴에 반드시 하나는 들어가는 낱말. 매퍼 문장은 Java·Kotlin에만 있다
 CLEARED_VALUE = re.compile(r"""^(?:0|0L|false|False|["']?[N0]["']?)$""")
 DEFAULT_FAIL_COLUMN = re.compile(r"(?i)fail|^lock|^locked$|retry|attempt")
 
@@ -377,6 +378,8 @@ class FailResetRule(BaseRule):
         routes = {(r.file, r.node.start_byte): r for r in project.routes() if r.node is not None}
         for src in project.source_files():
             if src.lang not in (Lang.JAVA, Lang.KOTLIN, Lang.PYTHON, *JS_FAMILY, Lang.CSHARP):
+                continue
+            if src.lang not in (Lang.JAVA, Lang.KOTLIN) and not any(word in src.folded_text for word in RESET_WORDS):
                 continue
             names = {fn.node.start_byte: fn.name for fn in iter_functions(src)}
             for call in iter_calls(src):

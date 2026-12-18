@@ -99,43 +99,51 @@ _WRITE_TYPES = {"variable_declarator", "assignment", "assignment_expression", "a
                 "update_expression", "for_in_statement", "enhanced_for_statement", "for_statement"}
 
 
-def _assignment_count(src: SourceFile, scope: Node, name: str) -> int:
-    """scope 안에서 이름에 값을 쓰는 곳의 수(선언·대입·복합 대입·증감·반복 변수). 문자열 안의 글자는 세지 않는다."""
-    count = 0
-    stack = [scope]
-    while stack:
-        n = stack.pop()
-        if n.type in _WRITE_TYPES:
-            if n.type == "update_expression":
-                target = next((c for c in n.named_children if c.type == "identifier"), None)
-            elif n.type in ("for_in_statement", "enhanced_for_statement", "for_statement"):
-                target = n.child_by_field_name("left") or n.child_by_field_name("name")
-            else:
-                target = n.child_by_field_name("name") or n.child_by_field_name("left")
-            if target is not None and target.type == "identifier" and src.text_of(target) == name:
-                count += 1
-        stack.extend(n.children)
-    return count
+_DEFINITION_TYPES = {"variable_declarator", "assignment", "assignment_expression"}
+
+
+def _scope_writes(src: SourceFile, scope: Node) -> tuple[dict[str, int], dict[str, Node]]:
+    """scope 안의 (이름별 쓰기 횟수, 이름별 값이 있는 정의). 이름을 물을 때마다 함수를 다시 훑지 않도록 함수마다 한 번만 구한다.
+    쓰기는 선언·대입·복합 대입·증감·반복 변수이고, 문자열 안의 글자는 세지 않는다."""
+
+    def build() -> tuple[dict[str, int], dict[str, Node]]:
+        counts: dict[str, int] = {}
+        definitions: dict[str, Node] = {}
+        stack = [scope]
+        while stack:
+            n = stack.pop()
+            if n.type in _WRITE_TYPES:
+                if n.type == "update_expression":
+                    target = next((c for c in n.named_children if c.type == "identifier"), None)
+                elif n.type in ("for_in_statement", "enhanced_for_statement", "for_statement"):
+                    target = n.child_by_field_name("left") or n.child_by_field_name("name")
+                else:
+                    target = n.child_by_field_name("name") or n.child_by_field_name("left")
+                if target is not None:
+                    name = src.text_of(target)
+                    if target.type == "identifier":
+                        counts[name] = counts.get(name, 0) + 1
+                    if n.type in _DEFINITION_TYPES and (n.child_by_field_name("value") or n.child_by_field_name("right")) is not None:
+                        definitions.setdefault(name, n)
+            stack.extend(n.children)
+        return counts, definitions
+
+    return src.memo(f"scope_writes:{scope.id}", build)
 
 
 def _local_definition(src: SourceFile, node: Node, scope: Node) -> Node | None:
     """scope 안에서 이름이 단 한 번, 값과 함께 정의되고 다시 바뀌지 않으면 그 값 노드. 매개변수·필드는 None"""
     name = src.text_of(node)
+    counts, definitions = _scope_writes(src, scope)
+    if counts.get(name) != 1 or name not in definitions:
+        return None
     params = scope.child_by_field_name("parameters")
     if params is not None and re.search(rf"\b{re.escape(name)}\b", src.text_of(params)):
         return None
-    if _assignment_count(src, scope, name) != 1:
+    definition = definitions[name]
+    if definition.end_byte > node.start_byte:
         return None
-    stack = [scope]
-    while stack:
-        n = stack.pop()
-        if n.type in ("variable_declarator", "assignment", "assignment_expression"):
-            target = n.child_by_field_name("name") or n.child_by_field_name("left")
-            value = n.child_by_field_name("value") or n.child_by_field_name("right")
-            if target is not None and value is not None and src.text_of(target) == name:
-                return value if n.end_byte <= node.start_byte else None
-        stack.extend(n.children)
-    return None
+    return definition.child_by_field_name("value") or definition.child_by_field_name("right")
 
 
 def const_value(src: SourceFile, node: Node | None, depth: int = 0):
@@ -387,6 +395,18 @@ def in_dead_branch(src: SourceFile, node: Node) -> bool:
     return False
 
 
+def _identifiers_named(src: SourceFile, name: str) -> list[Node]:
+    """파일에서 이름이 name인 식별자"""
+
+    def build() -> dict[str, list[Node]]:
+        table: dict[str, list[Node]] = {}
+        for n in src.nodes_of("identifier"):
+            table.setdefault(src.text_of(n), []).append(n)
+        return table
+
+    return src.memo("identifiers_by_name", build).get(name, [])
+
+
 def python_container_get_is_literal(src: SourceFile, read: Node) -> bool:
     """Python 지역 컨테이너에서 상수 위치·키로 꺼낸 값이 리터럴이면 True.
     dict(`{}` + 상수 키 첨자 대입), list(`[]` + append·insert·pop·clear), configparser(`ConfigParser()` + add_section·set)를
@@ -399,13 +419,7 @@ def python_container_get_is_literal(src: SourceFile, read: Node) -> bool:
         return False
     name, key = found
     block = _statement_of(read).parent
-    uses = []
-    stack = [scope]
-    while stack:
-        n = stack.pop()
-        if n.type == "identifier" and src.text_of(n) == name and n.start_byte < read.start_byte:
-            uses.append(n)
-        stack.extend(n.children)
+    uses = [n for n in _identifiers_named(src, name) if scope.start_byte <= n.start_byte < read.start_byte]
     kind, entries, items = None, {}, []
     for use in sorted(uses, key=lambda u: u.start_byte):
         parent, statement = use.parent, _statement_of(use)

@@ -6,7 +6,6 @@
 
 from tree_sitter import Node
 
-from iron_laws.engine.ast_tools import walk
 from iron_laws.engine.source import SourceFile
 from iron_laws.engine.taint.nodes import CONDITIONAL_TYPES
 from iron_laws.engine.taint.paths import (
@@ -46,12 +45,11 @@ def definitions(src: SourceFile, scope: Node, name: str) -> list[Node]:
     key = scope.id
     if key not in cache:
         table: dict[str, list[Node]] = {}
-        for n in walk(scope):
-            if n.type in ASSIGN_TYPES:
-                left, right = _target_and_value(n)
-                if left is None or right is None:
-                    continue
-                for ident in _target_names(src, left):
-                    table.setdefault(ident, []).append(right)
+        for n in src.nodes_within(scope, *sorted(ASSIGN_TYPES)):
+            left, right = _target_and_value(n)
+            if left is None or right is None:
+                continue
+            for ident in _target_names(src, left):
+                table.setdefault(ident, []).append(right)
         cache[key] = table
     return cache[key].get(name, [])

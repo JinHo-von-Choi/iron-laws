@@ -63,16 +63,26 @@ def detect_language(path: Path) -> Lang | None:
 
 
 @cache
-def _node_query(lang: Lang, types: tuple[str, ...]) -> Query:
+def _node_query(lang: Lang, types: tuple[str, ...]) -> Query | None:
+    """지정 형식의 노드를 찾는 질의. 이 언어의 문법에 없는 형식은 빼고, 남는 형식이 없으면 None이다."""
     language = get_parser(lang).language
-    return Query(language, f"[{' '.join(f'({kind})' for kind in types)}] @node")
+    wanted = set(types)
+    parts = set()
+    for number in range(language.node_kind_count):
+        kind = language.node_kind_for_id(number)
+        if kind in wanted and language.node_kind_is_visible(number):
+            parts.add(f"({kind})" if language.node_kind_is_named(number) else f'"{kind}"')
+    return Query(language, f"[{' '.join(sorted(parts))}] @node") if parts else None
 
 
 def query_nodes(root: Node, lang: Lang, types: tuple[str, ...]) -> list[Node] | None:
     """지정 형식의 노드를 소스 순서로 반환한다. 구문 또는 질의 한도에 문제가 있으면 호출자가 순회한다."""
     if root.has_error:
         return None
-    cursor = QueryCursor(_node_query(lang, types))
+    query = _node_query(lang, types)
+    if query is None:
+        return []
+    cursor = QueryCursor(query)
     captured = cursor.captures(root).get("node", [])
     if cursor.did_exceed_match_limit:
         return None

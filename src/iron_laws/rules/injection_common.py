@@ -21,6 +21,7 @@ from iron_laws.engine.taint import (
     reaching_definitions,
     taint_state,
 )
+from iron_laws.engine.text_match import Markers
 from iron_laws.rules.base import BaseRule
 from iron_laws.rules.guards import (
     PassFacts,
@@ -462,10 +463,16 @@ STRONG_SQL_CALLEES = re.compile(
 )
 
 
+CSRF_DEFENSE = Markers("csurf", "csrf", "lusca", "samesite", "flask_wtf", "xsrf", "antiforgery")
+
+
 def _csrf_missing(self: BaseRule, project: ProjectContext) -> list[Violation]:
-    text = "\n".join(f.code_text for f in project.source_files(include_tests=True))
-    if re.search(r"(?i)csurf|csrf|lusca|samesite|CSRFProtect|flask_wtf|xsrf|antiforgery", text):
+    code_files = project.source_files(include_tests=True)
+    if any(CSRF_DEFENSE.in_code(f) for f in code_files):
         return []
+    if not any(name in f.text for f in project.source_files() for name in ("express-session", "cookie-session", "Flask(")):
+        return []  # 쿠키 세션을 쓰는 앱이 없으면 프로젝트 전체의 라우트를 세지 않는다
+    text = "\n".join(f.code_text for f in code_files)
     found = []
     for src in project.source_files():
         if src.lang in JS_FAMILY and re.search(r"express-session|cookie-session", src.code_text):

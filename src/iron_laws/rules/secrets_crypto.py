@@ -255,6 +255,7 @@ class HardcodedCredentialCompareRule(BaseRule):
     plain = "비밀번호를 코드 안의 글자와 비교해 로그인시키면, 코드를 본 사람은 누구나 그 비밀번호로 들어올 수 있습니다."
     how_to_fix = "계정은 데이터베이스에 저장하고, 비밀번호는 bcrypt/argon2로 해시해 두었다가 해시 검증 함수로 비교하세요. 관리자 기본 계정은 첫 실행 때 강제로 바꾸게 하세요."
     name_part = r"(?<![A-Za-z_\.])[A-Za-z_\.]*(?:pass(?:word|wd)?|pwd|secret|api[_-]?key|passcode)[A-Za-z_\.\]\[\(\)'\"]*"
+    name_words = ("pass", "pwd", "secret", "api")  # name_part에 반드시 하나는 들어가는 낱말
     cmp_patterns = [
         re.compile(rf"(?i)(?P<l>{name_part})\s*(?:===?|!==?)\s*(?P<q>[\"'])(?P<v>[^\"']{{1,}})(?P=q)"),
         re.compile(rf"(?i)(?P<q>[\"'])(?P<v>[^\"']{{1,}})(?P=q)\s*(?:===?|!==?)\s*(?P<l>{name_part})"),
@@ -268,7 +269,7 @@ class HardcodedCredentialCompareRule(BaseRule):
         if src.lang is None:
             return []
         found = []
-        for idx, line in enumerate(src.code_lines, start=1):
+        for idx, line in src.code_lines_with(*self.name_words):
             for pattern in self.cmp_patterns:
                 m = pattern.search(line)
                 if not m:
@@ -320,6 +321,7 @@ class InsecureCryptoRule(BaseRule):
     )
     hash_re = re.compile(r"(?i)\b(?:md4|md5|sha-?1)\b|MD5CryptoServiceProvider|SHA1Managed|SHA1CryptoServiceProvider|MD5Cng|SHA1Cng")
     ecb_re = re.compile(r"(?i)AES/ECB|MODE_ECB|CipherMode\.ECB|aes-\d{3}-ecb")
+    algorithm_words = ("des", "rc2", "rc4", "rc5", "rc6", "arcfour", "arc4", "md4", "md5", "sha1", "sha-1", "ecb")  # 위아래 패턴에 반드시 하나는 들어가는 낱말
     quoted_cipher_re = re.compile(r"[\"'](?:DES|RC2|RC4|RC5|RC6|ARCFOUR|ARC4)(?:[/_\-][A-Za-z0-9/_\-]*)?[\"']", re.IGNORECASE)
     security_context = re.compile(r"(?i)pass(word|wd)?|pwd|secret|token|sign|auth|credential|salt|hmac|session|cookie|jwt|login|hash_password|digest")
     skip_line = re.compile(r"usedforsecurity\s*=\s*False")
@@ -354,7 +356,8 @@ class InsecureCryptoRule(BaseRule):
         if src.lang is Lang.JAVA and src.root is not None:
             # getProperty(키, 기본값)의 기본값은 쓰이는 알고리즘이 아니다. 실제 값은 getInstance 인자를 설정 파일로 풀어 check_project가 판정한다
             lines = self._blank_nodes(lines, property_defaults(src))
-        for idx, line in enumerate(lines, start=1):
+        for idx, _ in src.code_lines_with(*self.algorithm_words):
+            line = lines[idx - 1]
             if self.skip_line.search(line):
                 continue
             bare = bare_lines[idx - 1] if idx - 1 < len(bare_lines) else line

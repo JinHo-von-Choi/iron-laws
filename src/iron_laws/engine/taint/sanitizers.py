@@ -152,6 +152,29 @@ def _builtin_sanitizer_hit(callee: str, ctx: "Ctx") -> bool:
     return found
 
 
+# 문맥 집합을 비트로 나타낸다. ANY는 판정 방식 자체가 달라 다른 문맥과 묶지 않는다
+CONTEXT_BITS: dict[Ctx, int] = {ctx: 1 << i for i, ctx in enumerate(c for c in Ctx if c is not Ctx.ANY)}
+ALL_CONTEXTS = sum(CONTEXT_BITS.values())
+_HIT_CONTEXTS: dict[str, int] = {}
+
+
+def _builtin_hit_contexts(callee: str) -> int:
+    found = _HIT_CONTEXTS.get(callee)
+    if found is None:
+        if len(_HIT_CONTEXTS) >= _HIT_CACHE_MAX:
+            _HIT_CONTEXTS.clear()
+        found = _HIT_CONTEXTS[callee] = sum(bit for ctx, bit in CONTEXT_BITS.items() if _builtin_sanitizer_hit(callee, ctx))
+    return found
+
+
+def contexts_that_agree(callee: str, matched: bool, lang: Lang | None) -> int:
+    """정제 함수 이름 판정이 matched와 같은 문맥의 비트 집합"""
+    hits = _builtin_hit_contexts(callee)
+    if CUSTOM_SANITIZERS:
+        hits |= sum(bit for ctx, bit in CONTEXT_BITS.items() if custom_sanitizer_match(callee, ctx, lang) and not hits & bit)
+    return hits if matched else ALL_CONTEXTS & ~hits
+
+
 def sanitizer_name_matches(callee: str, ctx: Ctx, lang: Lang | None = None) -> bool:
     custom = CUSTOM_SANITIZERS.get((lang, ctx)) if lang is not None else None
     if custom is not None and custom.search(callee):

@@ -61,7 +61,7 @@
 ### `execution`(1.3)
 `run_id`, `tool_version`, `ruleset_hash`, `config_hash`, `contract_digest`, `code_digest`, `scan_status`, `files_scanned`, `files_skipped`, `error_diagnostics`, `cross_file_limit_hits`, `reference_data`(1.9). 이 보고서를 만든 점검 실행의 식별과 범위이며, 지적·장부·승인이 같은 실행의 근거인지 확인하는 기준이다. `code_digest`는 `(경로, 본문의 sha256)`을 경로순으로 sha256한 앞 16자다.
 
-`cost`(1.7)는 이 점검에 쓴 비용이다. `wall_seconds`(벽시계 초), `cpu_seconds`(이 프로세스와 작업 프로세스가 함께 쓴 CPU 초), `peak_rss_mb`(최대 메모리), `files_per_second`(초당 점검 파일 수), `workers`(작업 프로세스 수), `phase_seconds`(단계별 초: `file_rules`·`project_rules`·`ledger`), `budget_seconds`(설정한 시간 상한), `budget_exceeded`(상한 초과 여부), `counters`(1.9, `mapper_statements`·`mapper_unresolved_calls` 같은 분석 규모)다. 실행마다 달라지므로 같은 코드의 두 보고서를 비교할 때 제외된다. `budget_exceeded`가 참이면 `scan_status`는 `incomplete`이고 종료코드는 2다.
+`cost`(1.7)는 이 점검에 쓴 비용이다. `wall_seconds`(벽시계 초), `cpu_seconds`(이 프로세스와 작업 프로세스가 함께 쓴 CPU 초), `peak_rss_mb`(최대 메모리), `files_per_second`(초당 점검 파일 수), `workers`(작업 프로세스 수), `phase_seconds`(단계별 초: `file_rules`·`project_rules`·`ledger`. 병렬로 처리하면 `file_rules`와 `project_rules`의 시간이 겹친다), `budget_seconds`(설정한 시간 상한), `budget_exceeded`(상한 초과 여부), `counters`(1.9, `mapper_statements`·`mapper_unresolved_calls` 같은 분석 규모)다. 실행마다 달라지므로 같은 코드의 두 보고서를 비교할 때 제외된다. `budget_exceeded`가 참이면 `scan_status`는 `incomplete`이고 종료코드는 2다.
 
 `reference_data`(1.9)는 판정에 쓴 외부 자료의 식별이다. 지원 종료 자료를 쓰면 `eol`에 `수집일:내용 지문`, 자료를 쓰지 않으면 `내장 목록`, 지정한 자료를 읽지 못했으면 `읽기 실패`가 들어간다. 같은 코드라도 이 값이 다르면 판정이 다를 수 있다.
 

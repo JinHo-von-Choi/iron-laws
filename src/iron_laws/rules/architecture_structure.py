@@ -6,7 +6,7 @@ from pathlib import PurePosixPath
 
 from tree_sitter import Node
 
-from iron_laws.core.config import Limits
+from iron_laws.core.config import IronLawsConfig, Limits
 from iron_laws.core.models import Confidence, Severity, Violation
 from iron_laws.engine.ast_tools import (
     NESTING_TYPES,
@@ -188,6 +188,7 @@ def _alias_target(index, path: str, spec: str) -> str | None:
 class CircularDependencyRule(ArchRule):
     version = 3  # JS·TS의 tsconfig paths 별칭 import(@/…)도 의존으로 본다
     rule_id = "ARC-203"
+    collects_facts = True
     name = "모듈 간 순환 의존 탐지"
     severity = Severity.MEDIUM
     plain = "A가 B를 쓰고 B가 다시 A를 쓰는 순환 구조는 한쪽을 고치면 다른 쪽이 깨지고, 실행 순서에 따라 오류가 나기도 합니다. AI가 파일을 임의로 나누면 자주 생깁니다."
@@ -195,8 +196,8 @@ class CircularDependencyRule(ArchRule):
 
     py_import = re.compile(r"^[ \t]*(?:from\s+(?P<from>\.*[\w.]*)\s+import\s+(?P<names>[^\n#]+)|import\s+(?P<imp>[\w., ]+))", re.MULTILINE)
     js_import = re.compile(r"""(?:import\s++(?!type\b)[^'"\n]*?from\s*+|import\s*+\(\s*+|require\(\s*+|export\s++(?!type\b)[^'"\n]*?from\s*+|import\s*+)['"](?P<path>[^'"\n]+)['"]""")
-    java_pkg = re.compile(r"^[ \t]*package\s+([\w.]+)\s*;", re.MULTILINE)
-    java_imp = re.compile(r"^[ \t]*import\s+([\w.]+)\s*;", re.MULTILINE)
+    java_pkg = re.compile(r"^[ \t]*package\s+(?P<package>[\w.]+)\s*;", re.MULTILINE)
+    java_imp = re.compile(r"^[ \t]*import\s+(?P<name>[\w.]+)\s*;", re.MULTILINE)
 
     def check(self, src: SourceFile) -> list[Violation]:
         return []
@@ -215,39 +216,52 @@ class CircularDependencyRule(ArchRule):
             found.append(self.at_line(src, line, f"모듈 {len(members)}개가 서로를 순환 참조합니다: {chain}"))
         return found
 
+    def file_facts(self, src: SourceFile, config: IronLawsConfig) -> list[tuple[int, dict[str, str | None]]]:
+        """파일의 import 문. (줄 번호, 이름 붙은 묶음)이며 Java의 package 선언은 줄 번호 0으로 담는다"""
+        if src.lang is Lang.PYTHON:
+            pattern, text = self.py_import, src.code_text_without_strings
+        elif src.lang in JS_FAMILY:
+            pattern, text = self.js_import, src.code_text
+        elif src.lang is Lang.JAVA:
+            pattern, text = self.java_imp, src.code_text
+        else:
+            return []
+        facts = [(text.count("\n", 0, m.start()) + 1, m.groupdict()) for m in pattern.finditer(text)]
+        package = self.java_pkg.search(text) if src.lang is Lang.JAVA else None
+        return [(0, package.groupdict()), *facts] if package is not None else facts
+
     def _build_graph(self, project: ProjectContext):
         files = {f.path.as_posix(): f for f in project.source_files()}
         aliases = _js_alias_index(project, files)
         graph: dict[str, set[str]] = defaultdict(set)
         edge_line: dict[tuple[str, str], int] = {}
         py_modules = {self._py_module(p): p for p in files if p.endswith(".py")}
+        py_suffixes: dict[str, str] = {}
+        for module in py_modules:
+            parts = module.split(".")
+            for n in range(1, len(parts)):
+                py_suffixes.setdefault(".".join(parts[n:]), module)
+        imports = {p: project.facts_of(self, f) for p, f in files.items()}
         java_classes: dict[str, str] = {}
         for p, f in files.items():
             if f.lang is Lang.JAVA:
-                m = self.java_pkg.search(f.code_text)
-                java_classes[f"{m.group(1)}.{PurePosixPath(p).stem}" if m else PurePosixPath(p).stem] = p
+                package = next((groups["package"] for line, groups in imports[p] if line == 0), None)
+                java_classes[f"{package}.{PurePosixPath(p).stem}" if package else PurePosixPath(p).stem] = p
         for path, src in files.items():
-            text = src.code_text
-            if src.lang is Lang.PYTHON:
-                for m in self.py_import.finditer(src.code_text_without_strings):
-                    line = text.count("\n", 0, m.start()) + 1
-                    for target in self._py_targets(path, m, py_modules):
-                        if target != path:
-                            graph[path].add(target)
-                            edge_line.setdefault((path, target), line)
-            elif src.lang in JS_FAMILY:
-                for m in self.js_import.finditer(text):
-                    spec = m.group("path")
-                    target = self._js_resolve(path, spec, files) if spec.startswith(".") else _alias_target(aliases, path, spec)
+            for line, groups in imports[path]:
+                if line == 0:
+                    continue
+                if src.lang is Lang.PYTHON:
+                    imported = self._py_targets(path, groups, py_modules, py_suffixes)
+                elif src.lang in JS_FAMILY:
+                    spec = groups["path"]
+                    imported = [self._js_resolve(path, spec, files) if spec.startswith(".") else _alias_target(aliases, path, spec)]
+                else:
+                    imported = [java_classes.get(groups["name"])]
+                for target in imported:
                     if target and target != path:
                         graph[path].add(target)
-                        edge_line.setdefault((path, target), text.count("\n", 0, m.start()) + 1)
-            elif src.lang is Lang.JAVA:
-                for m in self.java_imp.finditer(text):
-                    target = java_classes.get(m.group(1))
-                    if target and target != path:
-                        graph[path].add(target)
-                        edge_line.setdefault((path, target), text.count("\n", 0, m.start()) + 1)
+                        edge_line.setdefault((path, target), line)
         for p in files:
             graph.setdefault(p, set())
         return graph, edge_line
@@ -259,11 +273,11 @@ class CircularDependencyRule(ArchRule):
             parts.pop()
         return ".".join(parts)
 
-    def _py_targets(self, path: str, m: re.Match, py_modules: dict[str, str]) -> list[str]:
+    def _py_targets(self, path: str, groups: dict[str, str | None], py_modules: dict[str, str], py_suffixes: dict[str, str]) -> list[str]:
         targets = []
         pkg_parts = list(PurePosixPath(path).parent.parts)
-        if m.group("from") is not None:
-            base = m.group("from")
+        base = groups["from"]
+        if base is not None:
             dots = len(base) - len(base.lstrip("."))
             rest = base.lstrip(".")
             if dots:
@@ -271,26 +285,25 @@ class CircularDependencyRule(ArchRule):
                 module = ".".join(anchor + ([rest] if rest else []))
             else:
                 module = rest
-            candidates = [module] + [f"{module}.{n.strip().split(' as ')[0]}" if module else n.strip().split(" as ")[0] for n in m.group("names").replace("(", "").replace(")", "").split(",") if n.strip()]
+            candidates = [module] + [f"{module}.{n.strip().split(' as ')[0]}" if module else n.strip().split(" as ")[0] for n in groups["names"].replace("(", "").replace(")", "").split(",") if n.strip()]
             for c in candidates:
-                for key in self._module_variants(c, py_modules):
+                for key in self._module_variants(c, py_modules, py_suffixes):
                     targets.append(py_modules[key])
         else:
-            for name in m.group("imp").split(","):
-                for key in self._module_variants(name.strip().split(" as ")[0], py_modules):
+            for name in groups["imp"].split(","):
+                for key in self._module_variants(name.strip().split(" as ")[0], py_modules, py_suffixes):
                     targets.append(py_modules[key])
         return targets
 
     @staticmethod
-    def _module_variants(module: str, py_modules: dict[str, str]) -> list[str]:
+    def _module_variants(module: str, py_modules: dict[str, str], py_suffixes: dict[str, str]) -> list[str]:
         if not module:
             return []
         if module in py_modules:
             return [module]
         if module.split(".", 1)[0] in sys.stdlib_module_names:
             return []
-        hits = [k for k in py_modules if k.endswith("." + module)]
-        return hits[:1] if hits else []
+        return [py_suffixes[module]] if module in py_suffixes else []
 
     @staticmethod
     def _js_resolve(path: str, spec: str, files: dict[str, SourceFile]) -> str | None:
@@ -361,6 +374,7 @@ class CircularDependencyRule(ArchRule):
 
 class NoTestsRule(ArchRule):
     rule_id = "ARC-206"
+    project_group = "structure"
     name = "테스트 부재 탐지"
     severity = Severity.MEDIUM
     plain = "테스트가 하나도 없으면 AI가 코드를 수정할 때마다 기존 기능이 망가져도 아무도 모릅니다."
@@ -382,6 +396,7 @@ class NoTestsRule(ArchRule):
 
 class LayerDirectionRule(ArchRule):
     rule_id = "ARC-207"
+    project_group = "structure"
     name = "계층 위반 및 의존 방향 위반 탐지"
     severity = Severity.MEDIUM
     version = 4  # tsconfig paths 별칭 import(@/…)도 의존 방향 판정에 넣는다. 3: 설정의 architecture 계약이 있으면 폴더 이름 추정 대신 계약으로 판정한다

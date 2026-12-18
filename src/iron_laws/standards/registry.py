@@ -8,10 +8,10 @@ from functools import cache
 from importlib.resources import files
 from typing import Any, Literal
 
-import yaml
 from pydantic import BaseModel, Field
 
 from iron_laws.core.models import GovStandard
+from iron_laws.engine.yaml_text import load_yaml
 
 
 class StandardItem(BaseModel):
@@ -31,7 +31,7 @@ class LeakItem(BaseModel):
 
 def _load(filename: str) -> dict[str, Any]:
     raw = files("iron_laws.standards").joinpath("data", filename).read_text(encoding="utf-8")
-    return yaml.safe_load(raw)
+    return load_yaml(raw)
 
 
 @cache

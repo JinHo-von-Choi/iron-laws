@@ -363,9 +363,12 @@ class DebugCodeRule(BaseRule):
         (re.compile(r"NODE_ENV\s*[=:]\s*['\"]?development|ASPNETCORE_ENVIRONMENT\s*[=:]\s*['\"]?Development|FLASK_ENV\s*[=:]\s*['\"]?development|APP_DEBUG\s*=\s*true"), "개발 환경 설정이 배포 파일에 있습니다.", Severity.MEDIUM),
     ]
 
+    # 위 패턴에 반드시 하나는 들어가는 낱말
+    words = ("debug", "breakpoint", "pdb", "phpinfo", "var_dump", "print_r", "var_export", "developerexceptionpage", "pprof", "dbg!", "node_env", "aspnetcore_environment", "flask_env")
+
     def check(self, src: SourceFile) -> list[Violation]:
         found = []
-        for idx, line in enumerate(src.code_lines, start=1):
+        for idx, line in src.code_lines_with(*self.words):
             for pattern, message, severity in self.patterns:
                 if pattern.search(line):
                     if src.is_test:

@@ -83,6 +83,7 @@ class TypeScriptSafetyRule(TypeRule):
 
 class PythonTypingRule(TypeRule):
     rule_id = "TYP-302"
+    project_group = "structure"
     name = "Python 타입 검사 회피(type: ignore, cast, Any)와 타입 힌트 불일치 탐지"
     languages = frozenset({Lang.PYTHON})
     ignore_re = re.compile(r"#\s*(type:\s*ignore|pyright:\s*ignore|mypy:\s*ignore-errors|pytype:\s*disable)")

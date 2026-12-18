@@ -129,8 +129,8 @@ def mutated_between(src: SourceFile, scope: Node, name: str, start: int, end: in
     if redefined_between(src, scope, name, start, end):
         return True
     pattern = re.compile(rf"\b{re.escape(name)}\s*(\.(append|extend|insert|update|pop|remove|clear|add|discard|setdefault|replace)\(|\[[^\]]*\]\s*=)")
-    for node in walk(scope):
-        if node.type in ("expression_statement", "assignment") and start <= node.start_byte < end and pattern.search(src.text_of(node)):
+    for node in src.nodes_within(scope, "expression_statement", "assignment"):
+        if start <= node.start_byte < end and pattern.search(src.text_of(node)):
             return True
     return False
 

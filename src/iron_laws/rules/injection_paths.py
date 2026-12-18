@@ -209,7 +209,7 @@ class PathTraversalRule(SinkRule):
         scope = enclosing_function(call.node, src.lang)
         if variable is None or scope is None or len(definitions(src, scope, variable)) != 1:
             return False
-        uses = [n for n in walk(scope) if n.type == "identifier" and src.text_of(n) == variable and n.start_byte >= call.node.end_byte]
+        uses = [n for n in src.nodes_within(scope, "identifier") if src.text_of(n) == variable and n.start_byte >= call.node.end_byte]
         if not uses:
             return False
         for use in uses:
@@ -239,7 +239,7 @@ class PathTraversalRule(SinkRule):
         scope = enclosing_function(call.node, src.lang)
         if variable is None or scope is None or len(definitions(src, scope, variable)) != 1:
             return False
-        uses = [n for n in walk(scope) if n.type == "identifier" and src.text_of(n) == variable and n.start_byte >= call.node.end_byte]
+        uses = [n for n in src.nodes_within(scope, "identifier") if src.text_of(n) == variable and n.start_byte >= call.node.end_byte]
         stored = False
         for use in uses:
             holder = use.parent
@@ -372,15 +372,15 @@ class PathTraversalRule(SinkRule):
         inputs = self._input_names(src, scope, call.args, call.node.start_byte)
         # `String c = file.getCanonicalPath(); if (!c.startsWith(base)) throw` — 조립한 경로를 정규화해 담은 변수의 검사도 같은 경로의 검사다
         checked_names = {variable}
-        for node in walk(scope):
-            if node.type in ASSIGN_TYPES and node.start_byte >= call.node.end_byte:
+        for node in src.nodes_within(scope, *sorted(ASSIGN_TYPES)):
+            if node.start_byte >= call.node.end_byte:
                 left, right = _target_and_value(node)
                 if left is not None and right is not None and self._normalizes(src, src.text_of(right)) and variable in identifiers_in(src, right):
                     # 별칭에 다른 값이 다시 대입되면 그 검사는 원래 경로의 검사가 아니다
                     checked_names |= {n for n in identifiers_in(src, left) if len(definitions(src, scope, n)) == 1}
         best = None
-        for node in walk(scope):
-            if node.type not in ("if_statement", "assert_statement") or node.start_byte < call.node.end_byte:
+        for node in src.nodes_within(scope, "if_statement", "assert_statement"):
+            if node.start_byte < call.node.end_byte:
                 continue
             cond = node.child_by_field_name("condition")
             if cond is None and node.type == "assert_statement" and node.named_children:
@@ -421,8 +421,8 @@ class PathTraversalRule(SinkRule):
         inputs = self._input_names(src, scope, [arg], arg.start_byte)
         # 경로 변수를 정규화해 담은 변수(`String c = file.getCanonicalPath()`) → 원래 변수. 그 변수의 검사도 원래 경로의 검사다
         aliases: dict[str, str] = {}
-        for node in walk(scope):
-            if node.type in ASSIGN_TYPES and node.end_byte <= call.node.start_byte:
+        for node in src.nodes_within(scope, *sorted(ASSIGN_TYPES)):
+            if node.end_byte <= call.node.start_byte:
                 left, right = _target_and_value(node)
                 if left is None or right is None or not self._normalizes(src, src.text_of(right)):
                     continue
@@ -445,9 +445,7 @@ class PathTraversalRule(SinkRule):
         # 별칭 검사는 정규화 근거가 별칭의 정의에 있다
         alias_defs = " ".join(src.text_of(d) for a in aliases for d in definitions(src, scope, a))
         best = None
-        for node in walk(scope):
-            if node.type not in ("if_statement", "assert_statement", "if_expression"):
-                continue
+        for node in src.nodes_within(scope, "if_statement", "assert_statement", "if_expression"):
             cond = node.child_by_field_name("condition")
             if cond is None and node.type == "assert_statement" and node.named_children:
                 cond = node.named_children[0]

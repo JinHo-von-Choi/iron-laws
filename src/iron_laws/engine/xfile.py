@@ -44,6 +44,7 @@ class ProjectIndex:
     # 함수 노드가 아니라 (파일, 함수 시작 위치)를 캐시한다. 구문 트리는 메모리 절약을 위해 버렸다가 다시 만들므로
     # 노드를 그대로 두면 버린 트리를 해석하게 된다
     _resolve_cache: dict[tuple[str, str, int], tuple[list[tuple[str, int]], str | None]] = field(default_factory=dict)
+    caller_cache: dict = field(default_factory=dict)  # 호출자 지도를 만들 때 쓰는 해석 결과. 상한 없이 해석하므로 _resolve_cache와 섞지 않는다
     _remaining: int | None = None  # None이면 진행 중인 관심 지점이 없다
     exhausted: bool = False
     charged: int = 0  # 관심 지점 안에서 쓴 해석 횟수의 누계(캐시 재사용 시 같은 비용을 다시 치르는 데 쓴다)
@@ -102,6 +103,19 @@ class ProjectIndex:
         for resolver in (xfile_python, xfile_js, xfile_java, xfile_go, xfile_php):
             resolver.build(index, sources)
         return index
+
+    def drain_stats(self) -> tuple[int, set, set, set]:
+        """지금까지 모은 해석 통계를 꺼내고 비운다. 작업 프로세스가 맡은 일을 마칠 때마다 부모에게 보낸다."""
+        stats = (self.limit_hits, self.resolved_keys, self.limit_keys, self.gap_keys)
+        self.limit_hits, self.resolved_keys, self.limit_keys, self.gap_keys = 0, set(), set(), set()
+        return stats
+
+    def absorb_stats(self, stats: tuple[int, set, set, set]) -> None:
+        limit_hits, resolved_keys, limit_keys, gap_keys = stats
+        self.limit_hits += limit_hits
+        self.resolved_keys |= resolved_keys
+        self.limit_keys |= limit_keys
+        self.gap_keys |= gap_keys
 
     def lookup_module(self, name: str, from_path: str) -> str | None:
         return xfile_python.lookup_module(self, name, from_path)

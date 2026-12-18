@@ -10,6 +10,7 @@ from iron_laws.core.models import Confidence, IronLaw, Severity, Violation
 from iron_laws.engine.languages import JS_FAMILY, Lang
 from iron_laws.engine.project import ProjectContext
 from iron_laws.engine.source import SourceFile
+from iron_laws.engine.text_match import Markers
 from iron_laws.rules.ai_code_common import AiRule
 from iron_laws.rules.base import BaseRule
 from iron_laws.standards import mois_ref
@@ -43,11 +44,13 @@ class UploadVerificationRule(BaseRule):
         r"\.save\(|transferTo\(|writeFile(Sync)?\(|createWriteStream|move_uploaded_file|CopyTo(Async)?\(|SaveAs\(|os\.Create\(|Files\.(copy|write)|\.mv\("
     )
     client_type = re.compile(r"getContentType\(\)|\.content_type\b|\.mimetype\b|\.ContentType\b|\bfile\.type\b|\.Header\.Get\(\s*\"Content-Type\"")
-    magic_libs = re.compile(
-        r"(?i)\bTika\b|jmimemagic|python-?magic|\bimport\s+magic\b|\bfiletype\b|\bimghdr\b|file-type|libmagic|DetectContentType|MimeDetective|FileSignatures|FileTypeChecker|sniff"
+    magic_libs = Markers(
+        ("tika", r"\btika\b"), "jmimemagic", ("magic", r"python-?magic"), ("magic", r"\bimport\s+magic\b"), ("filetype", r"\bfiletype\b"), ("imghdr", r"\bimghdr\b"),
+        "file-type", "libmagic", "detectcontenttype", "mimedetective", "filesignatures", "filetypechecker", "sniff",
     )
     # JS 패키지는 이름이 import 문자열 안에만 있어 따로 찾는다
     magic_imports = re.compile(r"""(?:require\(\s*|\bfrom\s+|\bimport\s+)["'](?:file-type|mmmagic|magic-bytes\.js|@?[\w./-]*filetype)["']""")
+    magic_packages = ("file-type", "filetype", "magic-bytes.js", "mmmagic")  # magic_imports가 찾는 이름. 원문에 없으면 정규식을 돌리지 않는다
     ext_allow = re.compile(
         r"(?i)allowed_?(ext|types|mime)|whitelist|allowlist|\bALLOWED\b|endsWith\(|splitext|getExtension|GetExtension|extname|FilenameUtils|\.suffix\b|mimetypes|fileFilter|accept\b"
     )
@@ -56,6 +59,8 @@ class UploadVerificationRule(BaseRule):
         magic_present = any(self._uses_magic_lib(src) for src in project.source_files())
         found: list[Violation] = []
         for src in project.source_files():
+            if not self.upload_marker.search(src.text):
+                continue
             text = src.code_text
             # 저장 호출은 문자열 밖에 있어야 실제 호출이다(표시어를 정규식 문자열로 정의한 파일을 거른다)
             if not self.upload_marker.search(text) or not self.save_marker.search(src.code_text_without_strings):
@@ -87,7 +92,9 @@ class UploadVerificationRule(BaseRule):
 
     def _uses_magic_lib(self, src: SourceFile) -> bool:
         """운영 코드에서 내용 판정 라이브러리를 실제로 쓰는지 본다. 주석·문자열·시험 코드에 이름만 있는 경우는 사용이 아니다."""
-        return bool(self.magic_libs.search(src.code_text_without_strings) or self.magic_imports.search(src.code_text))
+        if self.magic_libs.possible_in(src) and self.magic_libs.in_text(src.code_text_without_strings):
+            return True
+        return any(name in src.text for name in self.magic_packages) and self.magic_imports.search(src.code_text) is not None
 
 
 class CustomTokenRule(AiRule):
@@ -163,27 +170,29 @@ class GlobalExceptionHandlerRule(AiRule):
     how_to_fix = "전역 예외 처리기를 한 곳에 두고 모든 오류를 같은 응답 형식(코드, 메시지, 추적 ID)으로 돌려주세요. Spring: @RestControllerAdvice / Express: 4인자 오류 미들웨어 / FastAPI: exception_handler / ASP.NET: UseExceptionHandler"
 
     def check_project(self, project: ProjectContext) -> list[Violation]:
-        text = _all_text(project)
         found: list[Violation] = []
         spring = [f for f in project.source_files() if f.lang is Lang.JAVA and re.search(r"@(Rest)?Controller\b", f.code_text)]
-        if len(spring) >= 3 and not re.search(r"@(Rest)?ControllerAdvice|HandlerExceptionResolver|implements\s+ErrorController|@ExceptionHandler", text):
+        if len(spring) >= 3 and not re.search(r"@(Rest)?ControllerAdvice|HandlerExceptionResolver|implements\s+ErrorController|@ExceptionHandler", _all_text(project)):
             found.append(self._at(spring[0], "Spring 컨트롤러 " + str(len(spring)) + "개가 있으나 @RestControllerAdvice 같은 전역 예외 처리기가 보이지 않습니다."))
         dotnet = [f for f in project.source_files() if f.lang is Lang.CSHARP and re.search(r":\s*(Controller|ControllerBase)\b|\[ApiController\]", f.code_text)]
-        if len(dotnet) >= 3 and not re.search(r"UseExceptionHandler|IExceptionFilter|ExceptionFilterAttribute|AddProblemDetails|IExceptionHandler", text):
+        if len(dotnet) >= 3 and not re.search(r"UseExceptionHandler|IExceptionFilter|ExceptionFilterAttribute|AddProblemDetails|IExceptionHandler", _all_text(project)):
             found.append(self._at(dotnet[0], "ASP.NET 컨트롤러 " + str(len(dotnet)) + "개가 있으나 전역 예외 처리(UseExceptionHandler, 예외 필터)가 보이지 않습니다."))
         for src in project.source_files():
-            if src.lang in JS_FAMILY and re.search(r"require\(['\"]express['\"]\)|from\s+['\"]express['\"]", src.code_text):
+            if src.lang in JS_FAMILY and "express" in src.text and re.search(r"require\(['\"]express['\"]\)|from\s+['\"]express['\"]", src.code_text):
+                text = _all_text(project)
                 routes = len(re.findall(r"\b(?:app|router)\.(?:get|post|put|patch|delete)\(", text))
                 if routes >= 5 and not re.search(r"\(\s*err\w*\s*,\s*req\w*\s*,\s*res\w*\s*,\s*next\w*\s*\)", text):
                     found.append(self._at(src, "Express 라우트 " + str(routes) + "개가 있으나 4인자 오류 처리 미들웨어가 보이지 않습니다."))
                 break
         for src in project.source_files():
-            if src.lang is Lang.PYTHON and re.search(r"\bFastAPI\(", src.code_text):
+            if src.lang is Lang.PYTHON and "FastAPI(" in src.text and re.search(r"\bFastAPI\(", src.code_text):
+                text = _all_text(project)
                 if len(re.findall(r"@\w+\.(?:get|post|put|patch|delete)\(", text)) >= 5 and not re.search(r"exception_handler|add_exception_handler", text):
                     found.append(self._at(src, "FastAPI 라우트가 여러 개이나 exception_handler가 보이지 않습니다."))
                 break
         for src in project.source_files():
-            if src.lang is Lang.PYTHON and re.search(r"\bFlask\(", src.code_text):
+            if src.lang is Lang.PYTHON and "Flask(" in src.text and re.search(r"\bFlask\(", src.code_text):
+                text = _all_text(project)
                 if len(re.findall(r"@\w+\.route\(", text)) >= 5 and not re.search(r"errorhandler|register_error_handler", text):
                     found.append(self._at(src, "Flask 라우트가 여러 개이나 errorhandler가 보이지 않습니다."))
                 break
@@ -220,6 +229,8 @@ class SingleAdminRoleRule(AiRule):
         roles: list[str] = []
         first: tuple[SourceFile, int] | None = None
         for src in project.source_files():
+            if "role" not in src.folded_text and "secured" not in src.folded_text:
+                continue
             text = src.code_text
             for pattern in ROLE_PATTERNS:
                 for m in pattern.finditer(text):

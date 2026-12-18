@@ -11,7 +11,7 @@ from dataclasses import dataclass
 
 from tree_sitter import Node
 
-from iron_laws.engine.languages import C_FAMILY, JS_FAMILY, Lang, query_nodes
+from iron_laws.engine.languages import C_FAMILY, JS_FAMILY, Lang
 from iron_laws.engine.python_bindings import canonical_callee
 from iron_laws.engine.source import SourceFile
 
@@ -54,7 +54,6 @@ CALL_TYPES: dict[Lang, set[str]] = {
 }
 for _lang in JS_FAMILY:
     CALL_TYPES[_lang] = {"call_expression", "new_expression"}
-_JAVA_CALL_TYPES = tuple(sorted(CALL_TYPES[Lang.JAVA]))
 
 HANDLER_TYPES = {"except_clause", "catch_clause"}
 THROW_TYPES = {"raise_statement", "throw_statement", "throw_expression"}
@@ -153,6 +152,11 @@ class Func:
     @property
     def length(self) -> int:
         return self.end_line - self.start_line + 1
+
+
+def function_spans(src: SourceFile) -> list[tuple[int, int, str]]:
+    """파일에 정의된 함수의 (첫 줄, 끝 줄, 이름)"""
+    return [(fn.start_line, fn.end_line, fn.name) for fn in iter_functions(src)]
 
 
 def walk(node: Node) -> Iterator[Node]:
@@ -268,6 +272,13 @@ def calls_within(src: SourceFile, scope: Node) -> list[Call]:
     return calls[start:stop]
 
 
+def has_call_within(src: SourceFile, scope: Node) -> bool:
+    """노드의 소스 범위에서 시작하는 호출이 있는지"""
+    calls = _calls(src)
+    at = bisect_left(calls, scope.start_byte, key=lambda call: call.node.start_byte)
+    return at < len(calls) and calls[at].node.start_byte < scope.end_byte
+
+
 def call_at(src: SourceFile, node: Node) -> Call | None:
     if src.lang is None or node.type not in CALL_TYPES.get(src.lang, ()):
         return None
@@ -278,10 +289,8 @@ def call_at(src: SourceFile, node: Node) -> Call | None:
 def _collect_calls(src: SourceFile) -> list[Call]:
     types = CALL_TYPES.get(src.lang, set()) if src.lang else set()
     canonical = canonical_callee if src.lang is Lang.PYTHON else None
-    selected = query_nodes(src.root, Lang.JAVA, _JAVA_CALL_TYPES) if src.lang is Lang.JAVA and src.root is not None else None
-    nodes = selected if selected is not None else (node for node in src.nodes if node.type in types)
     calls = []
-    for node in nodes:
+    for node in src.nodes_of(*sorted(types)):
         callee = re.sub(r"\s+", "", _callee_text(src, node))
         if canonical is not None:
             callee = canonical(src, callee, node.start_point[0] + 1)
@@ -323,9 +332,7 @@ def iter_functions(src: SourceFile) -> Iterator[Func]:
 def _collect_functions(src: SourceFile) -> list[Func]:
     types = FUNCTION_TYPES.get(src.lang, set()) if src.lang else set()
     functions = []
-    for node in src.nodes:
-        if node.type not in types:
-            continue
+    for node in src.nodes_of(*sorted(types)):
         params_node, body_node = function_parts(src, node)
         if params_node is None and src.lang in C_FAMILY:
             declarator = node.child_by_field_name("declarator")
@@ -349,7 +356,7 @@ def enclosing_function(node: Node, lang: Lang | None) -> Node | None:
 
 
 def iter_handlers(src: SourceFile) -> Iterator[Node]:
-    return iter(src.memo("handlers", lambda: [n for n in src.nodes if n.type in HANDLER_TYPES]))
+    return iter(src.memo("handlers", lambda: src.nodes_of(*sorted(HANDLER_TYPES))))
 
 
 def handler_body(node: Node) -> Node | None:

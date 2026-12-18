@@ -709,30 +709,18 @@ def test_parallel_rule_error_is_reported_from_workers(tmp_path: Path, monkeypatc
     assert sum(1 for d in report.diagnostics if d.kind == "rule_error") == 12
 
 
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="병렬 처리는 Linux에서만 쓴다")
 def test_broken_worker_pool_is_retried_serially_and_recorded(tmp_path: Path, monkeypatch):
-    from concurrent.futures.process import BrokenProcessPool
+    import os
 
     import iron_laws.core.scanner as scanner_module
-
-    class Broken:
-        def __init__(self, *args, **kwargs):
-            pass
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *exc):
-            return False
-
-        def map(self, *args, **kwargs):
-            raise BrokenProcessPool("시험용 중단")
+    from iron_laws.rules.secrets_crypto import HardcodedSecretRule
 
     _many_files(tmp_path)
+    parent, check = os.getpid(), HardcodedSecretRule.check
     monkeypatch.setattr(scanner_module, "PARALLEL_MIN_FILES", 1)
-    monkeypatch.setattr(scanner_module, "ProcessPoolExecutor", Broken)
     monkeypatch.setattr(scanner_module.os, "cpu_count", lambda: 4)
-    if not sys.platform.startswith("linux"):
-        pytest.skip("병렬 처리는 Linux에서만 쓴다")
+    monkeypatch.setattr(HardcodedSecretRule, "check", lambda self, src: check(self, src) if os.getpid() == parent else os._exit(1))
     report = AuditScanner(tmp_path).scan()
     assert any(d.kind == "worker" and "처음부터 다시" in d.message for d in report.diagnostics)
     assert report.summary.scan_status == "complete"  # 재시도로 모두 점검했으므로 불완전이 아니다

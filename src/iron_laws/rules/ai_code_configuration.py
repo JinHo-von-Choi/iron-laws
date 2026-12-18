@@ -170,7 +170,7 @@ class SecretDefaultFallbackRule(AiRule):
         if src.kind in ("xml", "json", "text", "sql", "rules") or src.is_test:
             return []
         found = []
-        for idx, line in enumerate(src.code_lines, start=1):
+        for idx, line in src.code_lines_with("env", "config", "getordefault", "getproperty", "getvalue", "@value", "setdefault", "${"):  # 위 패턴에 반드시 하나는 들어가는 낱말
             for pattern in self.patterns:
                 m = pattern.search(line)
                 if not m:
@@ -216,9 +216,9 @@ class FrontendSecretRule(LineRegexRule, AiRule):
             return []
         found = []
         client_hint = bool(re.search(r"""['"]use client['"]""", src.text)) or bool(re.search(r"(^|/)(src|app|pages|components|public|client|frontend|web)/", src.path.as_posix()))
-        for idx, line in enumerate(src.code_lines, start=1):
-            if src.kind not in self.kinds:
-                break
+        if src.kind not in self.kinds:
+            return []
+        for idx, line in src.code_lines_with("public", "vite", "react_app", "gatsby", "vue_app", "storybook", "service_role"):  # 위 패턴에 반드시 하나는 들어가는 낱말
             for pattern, message, severity in self.patterns:
                 if not pattern.search(line):
                     continue
@@ -257,7 +257,7 @@ class CorsRule(AiRule):
             return []
         found = []
         lines = src.code_lines
-        for idx, line in enumerate(lines, start=1):
+        for idx, line in src.code_lines_with("origin", "cors("):  # 위 패턴에 반드시 하나는 들어가는 낱말
             if not any(p.search(line) for p in self.patterns):
                 continue
             window = " ".join(lines[max(0, idx - 6) : idx + 5])

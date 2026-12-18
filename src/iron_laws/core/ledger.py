@@ -14,12 +14,14 @@ import fnmatch
 import hashlib
 import re
 from collections import Counter, defaultdict
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 
 from iron_laws.core.config import IronLawsConfig
 from iron_laws.core.contract import Contract, PointState, contract_digest
 from iron_laws.core.ledger_values import CallerMap, _Closed, _Context
 from iron_laws.core.models import CoverageLedger, FamilyTally, InterestPoint, LedgerFile
+from iron_laws.core.workers import balanced_chunks, fork_pool, shared
 from iron_laws.engine import xfile
 from iron_laws.engine.ast_tools import (
     Call,
@@ -94,15 +96,33 @@ def _sql_point(callee: str) -> bool:
     return bool(receiver) and bool(DB_RECEIVER_RE.search(receiver))
 
 
-def _build_callers(sources: list[SourceFile]) -> CallerMap:
+def callers_in(src: SourceFile) -> CallerMap:
+    """src 안의 호출이 가리키는 프로젝트 함수별 호출 위치. 모든 호출을 한 번씩 해석하므로 해석 상한을 두지 않는다."""
     callers: CallerMap = defaultdict(list)
-    for src in sources:
-        if src.lang is not Lang.PYTHON:
-            continue
+    if src.lang is not Lang.PYTHON:
+        return callers
+    path = src.path.as_posix()
+    index = xfile.get_index()
+    saved = (index._resolve_cache, index.budget) if index is not None else None
+    if index is not None:
+        index._resolve_cache, index.budget = index.caller_cache, 10**9  # 지점별 해석은 설정한 상한 안에서 따로 해석한다
+    try:
         for call in iter_calls(src):
             for hsrc, fn in resolve_any(src, call.callee, len(call.args)):
-                callers[(hsrc.path.as_posix(), fn.node.start_byte)].append((src.path.as_posix(), call.node.start_byte, call.node.end_byte))
+                callers[(hsrc.path.as_posix(), fn.node.start_byte)].append((path, call.node.start_byte, call.node.end_byte))
+    finally:
+        if index is not None:
+            index._resolve_cache, index.budget = saved
     return callers
+
+
+def merge_callers(parts: Iterable[CallerMap]) -> CallerMap:
+    """파일별 호출자 지도를 파일 순서대로 합친다."""
+    merged: CallerMap = defaultdict(list)
+    for part in parts:
+        for key, sites in part.items():
+            merged[key].extend(sites)
+    return merged
 
 
 def _findings_of(src: SourceFile, call: Call, rule_id: str, ctx: _Context) -> tuple[list[str], list[int]]:
@@ -249,6 +269,8 @@ class LedgerInputs:
     policy_changed: bool = False
     lookup_budget: int = 2000
     rules: list | None = None
+    callers: CallerMap | None = None  # 파일 규칙과 함께 미리 구한 호출자 지도. 없으면 여기서 만든다
+    workers: int = 1
 
 
 def build_ledger(inputs: LedgerInputs) -> CoverageLedger:
@@ -269,7 +291,7 @@ def _rule_for(family: str, rule_cls: type[SinkRule], active: list | None) -> Sin
 
 
 def _prepare_context(inputs: LedgerInputs) -> _Context:
-    contract, config, sources, lookup_budget = inputs.contract, inputs.config, inputs.sources, inputs.lookup_budget
+    contract, config, sources = inputs.contract, inputs.config, inputs.sources
     ctx = _Context(contract=contract, sources={s.path.as_posix(): s for s in sources})
     for family, rule_cls in FAMILY_RULES.items():
         rule = _rule_for(family, rule_cls, inputs.rules)
@@ -280,16 +302,8 @@ def _prepare_context(inputs: LedgerInputs) -> _Context:
             ctx.spec_sinks[family] = list(rule.sinks)[len(rule_cls.sinks):]
     index = xfile.get_index()
     if index is not None:
-        saved_cache = index._resolve_cache
-        index._resolve_cache = {}
-        index.budget = 10**9  # 호출자 지도를 만드는 일은 모든 호출을 한 번씩 해석하므로 상한을 두지 않는다
-    try:
-        ctx.callers = _build_callers(sources)
-    finally:
-        if index is not None:
-            index._resolve_cache = saved_cache  # 지점별 해석은 설정한 상한 안에서 따로 해석한다
-            index.budget = lookup_budget
-
+        index.budget = inputs.lookup_budget
+    ctx.callers = inputs.callers if inputs.callers is not None else merge_callers(callers_in(src) for src in sources)
     ctx.findings_by_line = _index_findings_by_line(inputs.findings)
     return ctx
 
@@ -303,79 +317,104 @@ def _index_findings_by_line(findings: dict[tuple[str, str, int, int], list[str]]
 
 
 def _collect_points(inputs: LedgerInputs, ctx: _Context) -> tuple[list[LedgerFile], list[InterestPoint]]:
-    sources, skipped, contract = inputs.sources, inputs.skipped, inputs.contract
-    findings, suppressed_lines, changed_files = inputs.findings, inputs.suppressed_lines, inputs.changed_files
-    points: list[InterestPoint] = []
-    files: list[LedgerFile] = []
-    for src in sorted(sources, key=lambda s: s.path.as_posix()):
-        path = src.path.as_posix()
-        changed = changed_files is None or path in changed_files
-        outside = _outside_contract(src, path, changed, contract)
-        if outside is not None:
-            files.append(outside)
-            continue
-        excluded = any(fnmatch.fnmatch(path, pat) or fnmatch.fnmatch(src.path.name, pat) for pat in contract.exclude_paths)
-        file_points = 0
-        for call in iter_calls(src):
-            for family, rule in ctx.rules.items():  # iron-laws: ignore[PERF-102] ctx.rules는 결함 계열 표(계열당 규칙 하나)라 크기가 고정이다
-                if family not in contract.families:
-                    continue
-                modeled = any(s.matches(src, call) for s in rule.sinks)
-                if not modeled and not BROAD_PATTERNS[family].search(call.callee):
-                    continue
-                if not ctx.is_spec_sink(family, call.callee) and resolve_any(src, call.callee, len(call.args), at=call.node if src.lang is Lang.JAVA else None):
-                    continue  # 프로젝트가 정의한 함수의 호출은 라이브러리 관심 지점이 아니다. 그 함수 안의 호출이 지점으로 잡힌다. 사용자가 명세로 선언한 싱크는 예외다
-                if family == "path" and not modeled and call.callee.rsplit(".", 1)[-1] in ("get", "values", "items"):
-                    continue
-                if family == "sql" and src.lang is not Lang.PYTHON and not _sql_point(call.callee):
-                    continue  # get·all·run·query 같은 이름은 라우터·HTTP·설정 객체에도 있다. DB 객체에서 부른 호출만 SQL 지점이다
-                verdict = _classify(src, call, family, ctx, findings)
-                state, reason = verdict.state, verdict.reason
-                if family == "path" and ctx.rules["path"].BUILDER_RE.search(call.callee) and not verdict.finding_ids and state == PointState.EVIDENCE_MET.value:
-                    continue  # 경로를 조립만 하는 호출은 접근 지점이 아니다. 접근하는 호출이 따로 지점으로 잡힌다
-                family_rule_id = rule.rule_id
-                suppressed_here = [family_rule_id] if (path, call.line, family_rule_id) in suppressed_lines else []
-                if excluded:
-                    state, reason = PointState.POLICY_EXCLUDED.value, f"계약 제외 경로({contract.exclusion_reason.strip()})"
-                elif suppressed_here:
-                    # 억제는 그 계열 규칙의 지적에만 적용한다. 같은 줄의 다른 계열 지점으로 넓히지 않는다
-                    state, reason = PointState.POLICY_EXCLUDED.value, f"사유가 있는 억제 주석이 이 지점의 {family_rule_id} 지적을 제외했다"
-                points.append(
-                    InterestPoint(
-                        id=_point_id(family, path, call.line, call.node.start_point[1] + 1, call.callee),
-                        column=call.node.start_point[1] + 1,
-                        family=family,
-                        path=path,
-                        line=call.line,
-                        callee=call.callee,
-                        state=state,
-                        reason=reason,
-                        in_scope=changed if contract.scope == "changed" else True,
-                        finding=bool(verdict.finding_ids),
-                        finding_ids=verdict.finding_ids,
-                        evidence_kind=verdict.evidence_kind if state == PointState.EVIDENCE_MET.value else "none",
-                        suppressed_rules=suppressed_here,
-                        linked_columns=verdict.linked_columns if state == PointState.EVIDENCE_MET.value else [],
-                    )
-                )
-                file_points += 1
-        files.append(
-            LedgerFile(
-                path=path,
-                classification="policy_excluded" if excluded else "analyzed",
-                reason=f"계약 제외: {contract.exclusion_reason.strip()}" if excluded else "",
-                changed=changed,
-                interest_points=file_points,
-            )
-        )
-        src.release()
-
+    order = sorted(inputs.sources, key=lambda s: s.path.as_posix())
+    rows = _points_in_workers(inputs, ctx, order) if inputs.workers > 1 else [_points_of(src, inputs, ctx) for src in order]
+    files = [file for file, _ in rows]
+    points = [point for _, found in rows for point in found]
+    changed_files = inputs.changed_files
     files.extend(
         LedgerFile(path=path, classification="unclassified", reason=item.get("reason", ""), changed=changed_files is None or path in changed_files)
-        for item in skipped
+        for item in inputs.skipped
         if not (path := item.get("path", "")).startswith("(")
     )
     return files, points
+
+
+def _points_in_workers(inputs: LedgerInputs, ctx: _Context, order: list[SourceFile]) -> list[tuple[LedgerFile, list[InterestPoint]]]:
+    """관심 지점을 파일별로 나눠 계산한다. 지점마다 해석 예산이 따로라 나누는 방식이 판정에 영향을 주지 않는다."""
+    index = xfile.get_index()
+    rows: dict[int, tuple[LedgerFile, list[InterestPoint]]] = {}
+    with fork_pool((inputs, ctx, order), inputs.workers) as submit:
+        futures = [submit(_points_chunk, chunk) for chunk in balanced_chunks([len(s.text) for s in order], inputs.workers)]
+        for future in futures:
+            found, stats = future.result()
+            rows.update(found)
+            if index is not None and stats is not None:
+                index.absorb_stats(stats)
+    return [rows[i] for i in range(len(order))]
+
+
+def _points_chunk(numbers: list[int]) -> tuple[dict[int, tuple[LedgerFile, list[InterestPoint]]], tuple | None]:
+    inputs, ctx, order = shared()
+    index = xfile.get_index()
+    if index is not None:
+        index.drain_stats()
+    rows = {i: _points_of(order[i], inputs, ctx) for i in numbers}
+    return rows, index.drain_stats() if index is not None else None
+
+
+def _points_of(src: SourceFile, inputs: LedgerInputs, ctx: _Context) -> tuple[LedgerFile, list[InterestPoint]]:
+    """파일 하나의 관심 지점과 파일 분류"""
+    contract, findings, suppressed_lines, changed_files = inputs.contract, inputs.findings, inputs.suppressed_lines, inputs.changed_files
+    points: list[InterestPoint] = []
+    path = src.path.as_posix()
+    changed = changed_files is None or path in changed_files
+    outside = _outside_contract(src, path, changed, contract)
+    if outside is not None:
+        return outside, []
+    excluded = any(fnmatch.fnmatch(path, pat) or fnmatch.fnmatch(src.path.name, pat) for pat in contract.exclude_paths)
+    sinks = {family: [s for s in rule.sinks if src.lang in s.langs] for family, rule in ctx.rules.items()}
+    for call in iter_calls(src):
+        for family, rule in ctx.rules.items():  # iron-laws: ignore[PERF-102] ctx.rules는 결함 계열 표(계열당 규칙 하나)라 크기가 고정이다
+            if family not in contract.families:
+                continue
+            modeled = any(s.matches(src, call) for s in sinks[family])
+            if not modeled and not BROAD_PATTERNS[family].search(call.callee):
+                continue
+            if not ctx.is_spec_sink(family, call.callee) and resolve_any(src, call.callee, len(call.args), at=call.node if src.lang is Lang.JAVA else None):
+                continue  # 프로젝트가 정의한 함수의 호출은 라이브러리 관심 지점이 아니다. 그 함수 안의 호출이 지점으로 잡힌다. 사용자가 명세로 선언한 싱크는 예외다
+            if family == "path" and not modeled and call.callee.rsplit(".", 1)[-1] in ("get", "values", "items"):
+                continue
+            if family == "sql" and src.lang is not Lang.PYTHON and not _sql_point(call.callee):
+                continue  # get·all·run·query 같은 이름은 라우터·HTTP·설정 객체에도 있다. DB 객체에서 부른 호출만 SQL 지점이다
+            verdict = _classify(src, call, family, ctx, findings)
+            state, reason = verdict.state, verdict.reason
+            if family == "path" and ctx.rules["path"].BUILDER_RE.search(call.callee) and not verdict.finding_ids and state == PointState.EVIDENCE_MET.value:
+                continue  # 경로를 조립만 하는 호출은 접근 지점이 아니다. 접근하는 호출이 따로 지점으로 잡힌다
+            family_rule_id = rule.rule_id
+            suppressed_here = [family_rule_id] if (path, call.line, family_rule_id) in suppressed_lines else []
+            if excluded:
+                state, reason = PointState.POLICY_EXCLUDED.value, f"계약 제외 경로({contract.exclusion_reason.strip()})"
+            elif suppressed_here:
+                # 억제는 그 계열 규칙의 지적에만 적용한다. 같은 줄의 다른 계열 지점으로 넓히지 않는다
+                state, reason = PointState.POLICY_EXCLUDED.value, f"사유가 있는 억제 주석이 이 지점의 {family_rule_id} 지적을 제외했다"
+            points.append(
+                InterestPoint(
+                    id=_point_id(family, path, call.line, call.node.start_point[1] + 1, call.callee),
+                    column=call.node.start_point[1] + 1,
+                    family=family,
+                    path=path,
+                    line=call.line,
+                    callee=call.callee,
+                    state=state,
+                    reason=reason,
+                    in_scope=changed if contract.scope == "changed" else True,
+                    finding=bool(verdict.finding_ids),
+                    finding_ids=verdict.finding_ids,
+                    evidence_kind=verdict.evidence_kind if state == PointState.EVIDENCE_MET.value else "none",
+                    suppressed_rules=suppressed_here,
+                    linked_columns=verdict.linked_columns if state == PointState.EVIDENCE_MET.value else [],
+                )
+            )
+    src.release()
+    file = LedgerFile(
+        path=path,
+        classification="policy_excluded" if excluded else "analyzed",
+        reason=f"계약 제외: {contract.exclusion_reason.strip()}" if excluded else "",
+        changed=changed,
+        interest_points=len(points),
+    )
+    return file, points
 
 
 def _outside_contract(src: SourceFile, path: str, changed: bool, contract: Contract) -> LedgerFile | None:

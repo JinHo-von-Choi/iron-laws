@@ -49,8 +49,9 @@ from tree_sitter import Node
 from iron_laws.core.config import SPECIAL_FILE_PATTERNS, IronLawsConfig, Limits, Policies
 from iron_laws.core.contract import Contract, FamilyRequirement, PointState
 from iron_laws.core.git_safe import git_command, run_git
-from iron_laws.core.models import AuditReport, Violation
+from iron_laws.core.models import AuditReport
 from iron_laws.core.paths import is_test_path
+from iron_laws.core.rule_runner import RuleResults
 from iron_laws.core.scan_files import _decode
 from iron_laws.core.scanner import AuditScanner, tool_version
 from iron_laws.engine.ast_tools import Func, iter_functions
@@ -543,7 +544,7 @@ class _MethodScanner(AuditScanner):
         self.method_coverage: tuple[dict[str, list[MethodSpan]], list[dict[str, str]]] = {}, []
         self.canonical: dict[MethodTarget, MethodTarget] = {}
 
-    def _run_file_rules(self, sources: list[SourceFile]) -> list[Violation]:
+    def _run_file_rules(self, sources: list[SourceFile]) -> RuleResults:
         java = {src.path.as_posix(): src for src in sources if src.path.suffix == ".java"}
         self.method_coverage = _method_coverage(self.root_path, self.methods, self.commit, sources=java, canonical=self.canonical)
         return super()._run_file_rules(sources)

@@ -134,16 +134,15 @@ class TrustBoundaryRule(SinkRule):
 
     def _file_check(self, src: SourceFile) -> list[Violation]:
         found = super().check(src)
-        if src.lang is Lang.PYTHON and src.root is not None:
+        if src.lang is Lang.PYTHON and "session" in src.text and src.root is not None:
             found.extend(self._python_session_writes(src))
-        if src.lang in JS_FAMILY and src.root is not None:
-            for node in src.nodes:
-                if node.type == "assignment_expression":
-                    left = node.child_by_field_name("left")
-                    right = node.child_by_field_name("right")
-                    if left is not None and right is not None and re.match(r"req\.session\.", src.text_of(left)):
-                        if is_tainted(src, right, ctx=self.taint_ctx):
-                            found.append(self.at_node(src, node, "검증되지 않은 외부 입력이 req.session에 저장됩니다."))
+        if src.lang in JS_FAMILY and "req.session." in src.text and src.root is not None:
+            for node in src.nodes_of("assignment_expression"):
+                left = node.child_by_field_name("left")
+                right = node.child_by_field_name("right")
+                if left is not None and right is not None and re.match(r"req\.session\.", src.text_of(left)):
+                    if is_tainted(src, right, ctx=self.taint_ctx):
+                        found.append(self.at_node(src, node, "검증되지 않은 외부 입력이 req.session에 저장됩니다."))
         return found
 
 
@@ -162,22 +161,21 @@ class TrustBoundaryRule(SinkRule):
     def _python_session_writes(self, src: SourceFile) -> list[Violation]:
         """`session[키] = 값`은 키와 값의 오염을 따로 판정해 어느 쪽인지 문구에 적는다. `session.update(...)`는 인자를 본다"""
         found = []
-        for node in src.nodes:
-            if node.type == "assignment":
-                left, right = node.child_by_field_name("left"), node.child_by_field_name("right")
-                if left is None or right is None or left.type != "subscript":
-                    continue
-                obj, key = left.child_by_field_name("value"), left.child_by_field_name("subscript")
-                if obj is None or not self._python_session_object(src, obj):
-                    continue
-                parts = []
-                if key is not None and not is_literal(key) and is_tainted(src, key, ctx=self.taint_ctx):
-                    parts.append("키")
-                if not is_literal(right) and is_tainted(src, right, ctx=self.taint_ctx):
-                    parts.append("값")
-                if parts:
-                    where = "키와 값으로" if len(parts) == 2 else ("키로" if parts == ["키"] else "값으로")
-                    found.append(self.at_node(src, node, f"검증되지 않은 외부 입력이 session의 {where} 저장됩니다."))
+        for node in src.nodes_of("assignment"):
+            left, right = node.child_by_field_name("left"), node.child_by_field_name("right")
+            if left is None or right is None or left.type != "subscript":
+                continue
+            obj, key = left.child_by_field_name("value"), left.child_by_field_name("subscript")
+            if obj is None or not self._python_session_object(src, obj):
+                continue
+            parts = []
+            if key is not None and not is_literal(key) and is_tainted(src, key, ctx=self.taint_ctx):
+                parts.append("키")
+            if not is_literal(right) and is_tainted(src, right, ctx=self.taint_ctx):
+                parts.append("값")
+            if parts:
+                where = "키와 값으로" if len(parts) == 2 else ("키로" if parts == ["키"] else "값으로")
+                found.append(self.at_node(src, node, f"검증되지 않은 외부 입력이 session의 {where} 저장됩니다."))
         for call in iter_calls(src):
             if not call.callee.endswith(".update") or not call.args:
                 continue

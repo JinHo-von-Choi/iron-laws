@@ -17,10 +17,9 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
-import yaml
-
 from iron_laws.deps.manifests import REQ_LINE, pyproject_direct
 from iron_laws.deps.versions import normalize_name
+from iron_laws.engine.yaml_text import load_yaml
 
 
 @dataclass
@@ -136,7 +135,7 @@ def _pnpm_key(key: str) -> tuple[str, str] | None:
 
 
 def _pnpm(path: Path) -> DependencyGraph:
-    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    data = load_yaml(path.read_text(encoding="utf-8")) or {}
     graph = DependencyGraph(path.as_posix(), "npm")
     importers = data.get("importers") or {".": {k: data.get(k) for k in ("dependencies", "devDependencies", "optionalDependencies")}}
     direct: set[tuple[str, str]] = set()

@@ -16,8 +16,9 @@ import logging
 from functools import cache
 from importlib.resources import files
 
-import yaml
 from pydantic import BaseModel, Field
+
+from iron_laws.engine.yaml_text import load_yaml
 
 MOIS_PACK_ID = "mois-2021-impl"
 logger = logging.getLogger(__name__)
@@ -77,7 +78,7 @@ def _file_packs() -> list[StandardPack]:
         pack_file = entry.joinpath("pack.yml")
         if not pack_file.is_file():
             continue
-        pack = StandardPack(**yaml.safe_load(pack_file.read_text(encoding="utf-8")))
+        pack = StandardPack(**load_yaml(pack_file.read_text(encoding="utf-8")))
         if pack.id != entry.name:
             raise PackError(f"팩 폴더 이름과 id가 다릅니다: {entry.name} / {pack.id}")
         if pack.sha256 != pack.content_sha256():

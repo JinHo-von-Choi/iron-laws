@@ -132,6 +132,12 @@ class _Globals:
 def _globals(files: list[SourceFile]) -> _Globals:
     g = _Globals()
     for f in files:
+        if f.lang is Lang.PYTHON and "DEFAULT_PERMISSION_CLASSES" not in f.text:
+            continue  # 파이썬에서 보는 것은 DRF 기본 권한 설정뿐이다
+        if f.lang in JS_FAMILY and PurePosixPath(f.path.as_posix()).stem != "middleware":
+            continue
+        if f.lang not in (Lang.JAVA, Lang.CSHARP, Lang.PYTHON, *JS_FAMILY):
+            continue
         text = f.code_text
         if f.lang is Lang.JAVA and re.search(r"SecurityFilterChain|@EnableWebSecurity|WebSecurityConfigurerAdapter|authorizeHttpRequests|authorizeRequests", text):
             g.spring = "authenticated" if re.search(r"anyRequest\(\)\s*\.\s*(authenticated|hasRole|hasAnyRole|hasAuthority|fullyAuthenticated)", text) else (g.spring or "partial")
@@ -160,11 +166,11 @@ def _ant_match(pattern: str, path: str) -> bool:
 
 
 def _flask_fastapi(src: SourceFile) -> list[Route]:
-    routes = []
+    routes: list[Route] = []
+    if not ROUTE_DECORATOR.search(src.text):
+        return routes
     framework = "fastapi" if re.search(r"\bfastapi\b", src.code_text) else "flask"
-    for node in src.nodes:
-        if node.type != "decorated_definition":
-            continue
+    for node in src.nodes_of("decorated_definition"):
         decorators = [c for c in node.named_children if c.type == "decorator"]
         definition = node.child_by_field_name("definition")
         if definition is None or definition.type != "function_definition":
@@ -225,8 +231,14 @@ def _under(path: str, prefix: str | None) -> bool:
     return path == base or path.startswith(base + "/")
 
 
+# 원문에 이 모양이 없으면 Express 라우트 등록도 없다. 구문 분석 전에 파일을 거른다
+EXPRESS_ROUTE_HINT = re.compile(r"(?:\b(?:app|api|server|r|route)|[rR]outer)\s*\.\s*(?:get|post|put|patch|delete)\b")
+
+
 def _express(src: SourceFile) -> list[Route]:
-    routes = []
+    routes: list[Route] = []
+    if not EXPRESS_ROUTE_HINT.search(src.text):
+        return routes
     # app.use("/admin", auth)처럼 경로를 준 인증 미들웨어는 그 경로 아래 라우트에만 적용된다
     # 라우터에 건 미들웨어는 그 라우터의 라우트에만, app(server)에 건 미들웨어는 모든 라우트에 적용된다
     middlewares = [
@@ -279,6 +291,8 @@ USE_SERVER_RE = re.compile(r"""^\s*['"]use server['"];?""")
 def _next_actions(src: SourceFile, g: _Globals) -> list[Route]:
     """Next.js Server Actions. 파일 첫 문장이 'use server'이면 내보낸 함수가, 함수 본문 첫 문장이 'use server'이면 그 함수가
     브라우저에서 POST로 부를 수 있는 서버 함수다. URL이 없으므로 경로는 `/_action/<폴더>/<함수 이름>`으로 적는다"""
+    if "use server" not in src.text:
+        return []
     file_level = bool(USE_SERVER_RE.match(src.code_text))
     if not file_level and "use server" not in src.code_text:
         return []
@@ -476,11 +490,10 @@ def discover_routes(files: list[SourceFile], auth: AuthSettings | None = None, t
         if f.lang is Lang.PYTHON and PurePosixPath(f.path.as_posix()).name.startswith("views"):
             for fn in iter_functions(f):
                 views.setdefault(fn.name, (f, fn))
-            for node in f.nodes:
-                if node.type == "class_definition":
-                    name = node.child_by_field_name("name")
-                    if name is not None:
-                        views.setdefault(f.text_of(name), (f, type("ClassView", (), {"node": node, "name": f.text_of(name)})()))
+            for node in f.nodes_of("class_definition"):
+                name = node.child_by_field_name("name")
+                if name is not None:
+                    views.setdefault(f.text_of(name), (f, type("ClassView", (), {"node": node, "name": f.text_of(name)})()))
     routes: list[Route] = []
     for f in code:
         if f.lang is Lang.PYTHON:

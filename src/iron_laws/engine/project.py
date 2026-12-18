@@ -41,6 +41,7 @@ class ProjectContext:
     baseline_routes: list | None = None  # --baseline으로 준 기준선의 라우트 목록(없으면 공격 표면 비교를 하지 않는다)
     _routes: list | None = field(default=None, repr=False)
     _mappers: object = field(default=None, repr=False)
+    facts: dict[tuple[str, str], list] = field(default_factory=dict, repr=False)  # (규칙 ID, 파일) → 작업 프로세스가 미리 뽑은 자료
     cache: dict = field(default_factory=dict, repr=False)  # 여러 규칙이 함께 쓰는 프로젝트 단위 판정 결과
 
     def by_lang(self, *langs: Lang) -> list[SourceFile]:
@@ -51,6 +52,13 @@ class ProjectContext:
 
     def source_files(self, include_tests: bool = False) -> list[SourceFile]:
         return [f for f in self.files if f.lang is not None and (include_tests or not f.is_test)]
+
+    def facts_of(self, rule, src: SourceFile) -> list:
+        """rule.file_facts의 결과. 작업 프로세스가 미리 뽑은 것이 있으면 그것을 쓴다."""
+        key = (rule.rule_id, src.path.as_posix())
+        if key not in self.facts:
+            self.facts[key] = rule.file_facts(src, self.config)
+        return self.facts[key]
 
     def routes(self) -> list:
         """라우트 접근통제 행렬. 규칙 활성화와 관계없이 한 번만 계산해 규칙·보고서가 함께 쓴다(시험 파일 제외)."""

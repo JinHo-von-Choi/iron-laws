@@ -4,8 +4,10 @@ from collections import Counter, defaultdict
 
 from tree_sitter import Node
 
+from iron_laws.core.config import IronLawsConfig
 from iron_laws.core.models import Confidence, Severity, Violation
 from iron_laws.engine.ast_tools import (
+    STRING_TYPES,
     call_index,
     enclosing_function,
     is_literal,
@@ -61,6 +63,7 @@ def _is_grammar_name(src: SourceFile, node: Node) -> bool:
 class RepeatedLiteralRule(ArchRule):
     version = 2
     rule_id = "ARC-205"
+    collects_facts = True
     name = "여러 곳에 반복된 문자열 상수 탐지"
     severity = Severity.LOW
     plain = "같은 문자열(주소, 키 이름, 상태값)을 여러 파일에 직접 적어 두면 하나를 바꿀 때 나머지를 빼먹어 오류가 납니다."
@@ -69,34 +72,39 @@ class RepeatedLiteralRule(ArchRule):
     def check(self, src: SourceFile) -> list[Violation]:
         return []
 
-    def check_project(self, project: ProjectContext) -> list[Violation]:
+    def file_facts(self, src: SourceFile, config: IronLawsConfig) -> list[tuple[str, int, int]]:
+        """상수로 뺄 만한 문자열의 (값, 줄, 열)"""
+        if src.root is None or _is_generated(src):
+            return []
         helper = HardcodedConfigRule()
-        counts: Counter[str] = Counter()
-        places: dict[str, list[tuple[SourceFile, Node]]] = defaultdict(list)
-        for src in project.source_files():
-            if src.root is None or _is_generated(src):
+        found = []
+        for node in src.nodes_of(*sorted(STRING_TYPES)):
+            if not is_literal(node) or (node.parent is not None and is_string_node(node.parent)):
                 continue
-            for node in src.nodes:
-                if not is_string_node(node) or not is_literal(node):
-                    continue
-                if node.parent is not None and is_string_node(node.parent):
-                    continue
-                value = string_value(src, node)
-                if len(value) < 10 or len(value) > 120 or "\n" in value or re.search(r"\s{2,}", value):
-                    continue
-                if helper._in_skipped_call(src, node) or _is_grammar_name(src, node):
-                    continue
-                if re.match(r"^[./@]|^\w+://|^(application|text|image)/", value) and "/" in value and " " not in value and not value.startswith(("http", "ws")):
-                    continue
+            value = string_value(src, node)
+            if len(value) < 10 or len(value) > 120 or "\n" in value or re.search(r"\s{2,}", value):
+                continue
+            if helper._in_skipped_call(src, node) or _is_grammar_name(src, node):
+                continue
+            if re.match(r"^[./@]|^\w+://|^(application|text|image)/", value) and "/" in value and " " not in value and not value.startswith(("http", "ws")):
+                continue
+            found.append((value, src.line_of(node), node.start_point[1] + 1))
+        return found
+
+    def check_project(self, project: ProjectContext) -> list[Violation]:
+        counts: Counter[str] = Counter()
+        places: dict[str, list[tuple[SourceFile, int, int]]] = defaultdict(list)
+        for src in project.source_files():
+            for value, line, column in project.facts_of(self, src):
                 counts[value] += 1
-                places[value].append((src, node))
+                places[value].append((src, line, column))
         found = []
         for value, n in counts.most_common():
-            files = {s.path for s, _ in places[value]}
+            files = {s.path for s, _, _ in places[value]}
             if n < 4 or len(files) < 2:
                 continue
-            src, node = places[value][0]
-            found.append(self.at_node(src, node, f"문자열 '{value[:40]}'이(가) {len(files)}개 파일, {n}곳에 반복됩니다. 상수로 분리하십시오.", confidence=Confidence.REVIEW))
+            src, line, column = places[value][0]
+            found.append(self.at_line(src, line, f"문자열 '{value[:40]}'이(가) {len(files)}개 파일, {n}곳에 반복됩니다. 상수로 분리하십시오.", column=column, confidence=Confidence.REVIEW))
             if len(found) >= 15:
                 break
         return found
@@ -135,35 +143,41 @@ class DtoMapMixRule(ArchRule):
 
 class ErrorMessageScatterRule(ArchRule):
     rule_id = "ARC-209"
+    collects_facts = True
     name = "에러 코드·메시지가 여러 곳에 흩어져 하드코딩됨"
     severity = Severity.LOW
     plain = "오류 메시지가 던지는 곳마다 문자열로 적혀 있으면 같은 오류가 서로 다른 문구로 나가고, 문구를 고치거나 다국어로 바꿀 때 전부 찾아다녀야 합니다."
     how_to_fix = "에러 코드와 메시지를 enum이나 상수 파일 한 곳에 모으고, 예외를 던지는 곳에서는 코드만 참조하세요. 응답에는 코드와 메시지를 함께 담는 공통 형식을 쓰세요."
 
+    def file_facts(self, src: SourceFile, config: IronLawsConfig) -> list[tuple[str, int, int]]:
+        """예외를 만들 때 쓴 문자열 메시지의 (값, 줄, 열)"""
+        if src.root is None or _is_generated(src):
+            return []
+        found = []
+        for call in iter_calls(src):
+            if EXCEPTION_CALLEE.search(call.callee) and call.args and is_string_node(call.args[0]) and is_literal(call.args[0]):
+                value = string_value(src, call.args[0])
+                if len(value) >= 4:
+                    found.append((value, src.line_of(call.args[0]), call.args[0].start_point[1] + 1))
+        return found
+
     def check_project(self, project: ProjectContext) -> list[Violation]:
         if any(CENTRAL_ERROR_FILE.search(f.path.as_posix()) for f in project.files):
             return []
-        messages: dict[str, list[tuple[SourceFile, Node]]] = defaultdict(list)
+        messages: dict[str, list[tuple[SourceFile, int, int]]] = defaultdict(list)
         for src in project.source_files():
-            if src.root is None or _is_generated(src):
-                continue
-            for call in iter_calls(src):
-                if not EXCEPTION_CALLEE.search(call.callee) or not call.args:
-                    continue
-                arg = call.args[0]
-                if is_string_node(arg) and is_literal(arg):
-                    value = string_value(src, arg)
-                    if len(value) >= 4:
-                        messages[value].append((src, arg))
-        files = {s.path for places in messages.values() for s, _ in places}
+            for value, line, column in project.facts_of(self, src):
+                messages[value].append((src, line, column))
+        files = {s.path for places in messages.values() for s, _, _ in places}
         if len(messages) < 12 or len(files) < 3:
             return []
-        src, node = next(iter(messages.values()))[0]
+        src, line, column = next(iter(messages.values()))[0]
         return [
-            self.at_node(
+            self.at_line(
                 src,
-                node,
+                line,
                 f"예외 메시지 {len(messages)}종이 {len(files)}개 파일에 문자열로 흩어져 있고 에러 코드·메시지 중앙 정의(enum, 상수 파일)가 보이지 않습니다.",
+                column=column,
                 confidence=Confidence.REVIEW,
             )
         ]
@@ -171,34 +185,42 @@ class ErrorMessageScatterRule(ArchRule):
 
 class AttributeKeyRule(ArchRule):
     rule_id = "ARC-210"
+    collects_facts = True
     name = "속성·헤더 키 문자열이 호출부마다 흩어져 반복됨"
     severity = Severity.LOW
     plain = "request 속성이나 헤더 이름을 호출하는 곳마다 문자열로 적으면 오타 하나로 값이 사라지고, 데이터 구조를 바꿀 때 어디를 고쳐야 하는지 알 수 없습니다."
     how_to_fix = "키 이름은 상수(또는 enum)로 한 곳에 정의하고, 전달하는 데이터는 DTO로 명확히 정의해 호출부가 문자열 키를 직접 다루지 않게 하세요."
 
-    def check_project(self, project: ProjectContext) -> list[Violation]:
-        keys: dict[str, list[tuple[SourceFile, Node]]] = defaultdict(list)
-        for src in project.source_files():
-            if src.root is None or _is_generated(src):
+    def file_facts(self, src: SourceFile, config: IronLawsConfig) -> list[tuple[str, int, int]]:
+        """호출에 문자열로 적은 속성·헤더 키의 (값, 줄, 열)"""
+        if src.root is None or _is_generated(src):
+            return []
+        found = []
+        for call in iter_calls(src):
+            if not (KEY_CALLEE.search(call.callee) and call.args and is_string_node(call.args[0]) and is_literal(call.args[0])):
                 continue
-            for call in iter_calls(src):
-                if not (KEY_CALLEE.search(call.callee) and call.args and is_string_node(call.args[0]) and is_literal(call.args[0])):
-                    continue
-                if src.lang in JS_FAMILY and call.callee.endswith(("getAttribute", "setAttribute", "removeAttribute")):
-                    continue  # DOM 속성 이름
-                key = string_value(src, call.args[0])
-                if STANDARD_HEADER_RE.match(key):
-                    continue
-                keys[key].append((src, call.args[0]))
+            if src.lang in JS_FAMILY and call.callee.endswith(("getAttribute", "setAttribute", "removeAttribute")):
+                continue  # DOM 속성 이름
+            key = string_value(src, call.args[0])
+            if not STANDARD_HEADER_RE.match(key):
+                found.append((key, src.line_of(call.args[0]), call.args[0].start_point[1] + 1))
+        return found
+
+    def check_project(self, project: ProjectContext) -> list[Violation]:
+        keys: dict[str, list[tuple[SourceFile, int, int]]] = defaultdict(list)
+        for src in project.source_files():
+            for key, line, column in project.facts_of(self, src):
+                keys[key].append((src, line, column))
         found = []
         for key, places in sorted(keys.items(), key=lambda kv: -len(kv[1])):
             if len(places) >= 3 and len(key) >= 3:
-                src, node = places[0]
+                src, line, column = places[0]
                 found.append(
-                    self.at_node(
+                    self.at_line(
                         src,
-                        node,
+                        line,
                         f"키 문자열 '{key}'이(가) {len(places)}곳에서 직접 쓰입니다. 상수로 한 곳에 정의하십시오.",
+                        column=column,
                         confidence=Confidence.REVIEW,
                     )
                 )

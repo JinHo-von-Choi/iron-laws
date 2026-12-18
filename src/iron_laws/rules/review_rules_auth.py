@@ -11,9 +11,10 @@ from iron_laws.engine.ast_tools import bare_callee, iter_calls
 from iron_laws.engine.languages import JS_FAMILY, Lang
 from iron_laws.engine.project import ProjectContext
 from iron_laws.engine.source import SourceFile
+from iron_laws.engine.text_match import Markers
 from iron_laws.rules.ai_code_common import AiRule
 from iron_laws.rules.base import BaseRule
-from iron_laws.rules.review_rules import _all_text, _line_of
+from iron_laws.rules.review_rules import _line_of
 from iron_laws.standards import mois_ref
 
 # 파일 전체 텍스트에 도는 패턴이다. 줄 머리 들여쓰기는 [ \t]로 받아 빈 줄이 이어진 파일에서 줄마다 뒤쪽 공백 전체를 다시 훑지 않게 하고,
@@ -28,16 +29,19 @@ LOGIN_PATTERNS = [
     re.compile(r"\[HttpPost[^\]]*\][^{;]*\b(Login|SignIn)\w*\s*\("),
     re.compile(r"""\$_(?:POST|GET|REQUEST)\[\s*['"](?:password|passwd|pass)['"]\s*\]"""),
 ]
-LIMIT_MARKERS = re.compile(
-    r"(?i)rate_?limit|ratelimit|RateLimiter|throttl|slowapi|bucket4j|resilience4j|lockout|LockoutOnFailure|failed_?(login_?)?(attempts?|count)|"
-    r"login_?attempts?|max_?(login_?)?attempts?|fail_?(cnt|count)\b|attempts?_?count|retry_?count|too ?many ?(requests|attempts)|\b429\b|TooManyRequests|account_?lock|isLocked|login_?fail|brute|captcha|express-brute"
+LIMIT_MARKERS = Markers(
+    ("rate", r"rate_?limit"), "throttl", "slowapi", "bucket4j", "resilience4j", "lockout", "islocked", "brute", "captcha",
+    ("failed", r"failed_?(?:login_?)?(?:attempts?|count)"), ("fail", r"fail_?(?:cnt|count)\b"), ("fail", r"login_?fail"),
+    ("attempt", r"login_?attempt"), ("attempt", r"max_?(?:login_?)?attempt"), ("attempt", r"attempts?_?count"), ("retry", r"retry_?count"),
+    ("too", r"too ?many ?(?:requests|attempts)"), ("429", r"\b429\b"), ("account", r"account_?lock"),
 )
 
 
 # 프레임워크·라이브러리 수준의 요청 제한. 프로젝트에 있으면 라우트마다 따지지 않는다
-FRAMEWORK_LIMITERS = re.compile(
-    r"(?i)\bslowapi\b|flask_limiter|flask-limiter|express-rate-limit|rate-limiter-flexible|\bbucket4j\b|resilience4j[\w.-]*ratelimiter|"
-    r"@RateLimiter\b|\bRateLimiter\.create\b|AddRateLimiter|UseRateLimiter|django_ratelimit|django-axes|\baxes\b|express-brute|@nestjs/throttler|ThrottlerModule"
+FRAMEWORK_LIMITERS = Markers(
+    ("slowapi", r"\bslowapi\b"), "flask_limiter", "flask-limiter", "express-rate-limit", "rate-limiter-flexible", ("bucket4j", r"\bbucket4j\b"),
+    ("resilience4j", r"resilience4j[\w.-]*ratelimiter"), ("@ratelimiter", r"@ratelimiter\b"), ("ratelimiter.create", r"\bratelimiter\.create\b"),
+    "addratelimiter", "useratelimiter", "django_ratelimit", "django-axes", ("axes", r"\baxes\b"), "express-brute", "@nestjs/throttler", "throttlermodule",
 )
 LOGIN_ROUTE_TOKENS = frozenset({"login", "signin"})
 # 핸들러 이름에만 login이 있는 라우트가 자격 증명을 받는 근거: 비밀번호 입력, 인증 함수 호출
@@ -110,8 +114,8 @@ class LoginRateLimitRule(BaseRule):
         return bool(set(_tokens(route.path)) & LOGIN_ROUTE_TOKENS) or bool(CREDENTIAL_EVIDENCE.search(chain))
 
     def check_project(self, project: ProjectContext) -> list[Violation]:
-        text = _all_text(project)
-        if FRAMEWORK_LIMITERS.search(text):
+        code_files = project.source_files(include_tests=True)
+        if any(FRAMEWORK_LIMITERS.in_code(f) for f in code_files):
             return []
         found: list[Violation] = []
         by_path = {f.path.as_posix(): f for f in project.source_files()}
@@ -121,7 +125,7 @@ class LoginRateLimitRule(BaseRule):
             if kind is None or src is None or route.node is None:
                 continue
             chain = chain_text(src, route.node)
-            if LIMIT_MARKERS.search(chain):
+            if LIMIT_MARKERS.in_text(chain):
                 continue
             if kind == "login" and not self._guessable(src, route, chain):
                 continue
@@ -135,7 +139,7 @@ class LoginRateLimitRule(BaseRule):
                 )
             )
         # 라우트를 복원하지 못하는 언어(PHP·Go 등)는 프로젝트 전체의 제한 표지와 로그인 처리 코드로 판정한다
-        if found or LIMIT_MARKERS.search(text):
+        if found or any(LIMIT_MARKERS.in_code(f) for f in code_files):
             return found
         for src in project.source_files():
             if src.lang in ROUTE_LANGS:

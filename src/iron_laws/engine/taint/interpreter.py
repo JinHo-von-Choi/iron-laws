@@ -23,6 +23,7 @@ from iron_laws.engine.ast_tools import (
     FUNCTION_TYPES,
     enclosing_function,
     function_parts,
+    has_call_within,
     identifiers_in,
 )
 from iron_laws.engine.c_syntax import base_variable
@@ -62,7 +63,10 @@ from iron_laws.engine.taint.paths import (
 from iron_laws.engine.taint.resolve import _call_parts, _positional_params, param_name, resolve_any
 from iron_laws.engine.taint.sanitizers import (
     _UNIVERSAL_RE,
+    ALL_CONTEXTS,
+    CONTEXT_BITS,
     Ctx,
+    contexts_that_agree,
     sanitizer_name_matches,
 )
 from iron_laws.engine.taint.sources import (
@@ -77,12 +81,17 @@ from iron_laws.engine.taint.sources import (
 def _analysis(src: SourceFile, scope: Node, cli: bool, seeds: frozenset[str], ctx: Ctx, own=None) -> Analysis:
     """흐름 해석 결과. 남은 깊이에 따라 결과가 달라지므로 깊이를 키에 넣는다.
     캐시에는 해석에 든 비용과 한도 도달 횟수를 함께 두고, 다시 쓸 때 같은 비용을 치른다. 그래서 같은 관심 지점은
-    앞서 무엇을 분석했는지와 무관하게 같은 결과를 낸다. 예산이 바닥났거나 바깥 함수의 재귀를 끊은 결과는 캐시하지 않는다."""
+    앞서 무엇을 분석했는지와 무관하게 같은 결과를 낸다. 예산이 바닥났거나 바깥 함수의 재귀를 끊은 결과는 캐시하지 않는다.
+    문맥(SQL·셸·경로 등)은 정제 함수 이름을 판정할 때만 쓰인다. 그래서 만난 이름의 판정이 모두 같은 문맥끼리는 결과를 나눠 쓴다."""
     cache = src.__dict__.setdefault("_taint_cache", {})
-    key = (scope.id, cli, seeds, ctx, state.DEPTH, sources._EXTRA_KIND, sanitizers.CUSTOM_KIND)
+    key = (scope.id, cli, seeds, ctx is Ctx.ANY, state.DEPTH, sources._EXTRA_KIND, sanitizers.CUSTOM_KIND)
+    bit = CONTEXT_BITS.get(ctx, ALL_CONTEXTS)
     index = xfile.get_index()
-    if key in cache:
-        analysis, cost, limits = cache[key]
+    entries = cache.setdefault(key, [])
+    for agree, analysis, cost, limits in entries:
+        if not agree & bit:
+            continue
+        state.AGREE &= agree
         if index is not None:
             for limit in limits:
                 index.note(limit)
@@ -92,11 +101,14 @@ def _analysis(src: SourceFile, scope: Node, cli: bool, seeds: frozenset[str], ct
     mark = len(state.CUTS)
     charged = index.charged if index is not None else 0
     limits: set = set()
+    outer, state.AGREE = state.AGREE, ALL_CONTEXTS
     if index is not None:
         index._collectors.append(limits)
     try:
         analysis = _Flow(src, scope, cli, seeds, ctx).run()
     finally:
+        agree = state.AGREE | bit
+        state.AGREE = outer & agree
         if index is not None:
             index._collectors.pop()
     if index is not None and index.exhausted:
@@ -104,9 +116,9 @@ def _analysis(src: SourceFile, scope: Node, cli: bool, seeds: frozenset[str], ct
     if set(state.CUTS[mark:]) - {own}:
         return analysis
     if index is None:
-        cache[key] = (analysis, 0, frozenset())
+        entries.append((agree, analysis, 0, frozenset()))
     else:
-        cache[key] = (analysis, index.charged - charged, frozenset(limits))
+        entries.append((agree, analysis, index.charged - charged, frozenset(limits)))
     return analysis
 
 
@@ -206,8 +218,12 @@ def _call_is_clean_in_point(src: SourceFile, parts, names: set[str], cli: bool, 
         or (re.search(r"\.(getName|getFileName)$", callee) and callee.rsplit(".", 1)[0] in names)
     ):
         return False  # 압축 항목 이름(`entry.getName()`)은 이름이 정제 함수처럼 보여도 `../`가 든 외부 입력이다
-    if by_name and sanitizer_name_matches(callee, ctx, src.lang):
-        return True
+    if by_name:
+        matched = sanitizer_name_matches(callee, ctx, src.lang)
+        if ctx is not Ctx.ANY:
+            state.AGREE &= contexts_that_agree(callee, matched, src.lang)
+        if matched:
+            return True
     if not by_name and _UNIVERSAL_RE.search(callee):
         return True  # 중첩된 호출이라도 len()·int() 같은 값의 종류를 바꾸는 호출은 문자열 주입 경로가 아니다
     return None
@@ -247,20 +263,44 @@ def _helper_returns_tainted(src: SourceFile, helpers, args: list[Node], names: s
 def _clean_ranges(src: SourceFile, node: Node, names: set[str], cli: bool, ctx: Ctx) -> list[tuple[int, int]] | None:
     """식 안에 중첩된, 결과가 깨끗한 호출(프로젝트에 정의된 함수)의 바이트 범위.
     중첩된 프로젝트 함수 호출이 오염된 값을 돌려주면(함수 안에서 외부 입력을 읽는 경우 포함) None"""
+    if not has_call_within(src, node):
+        return []
     ranges: list[tuple[int, int]] = []
-    stack = list(node.children)
-    while stack:
-        n = stack.pop()
-        parts = _call_parts(src, n)
+    skip_to = -1  # 깨끗한 호출 안에 든 호출은 보지 않는다. 목록에서 바깥 호출 바로 뒤에 이어진다
+    for position, (n, parts, after) in enumerate(_calls_below(src, node)):
+        if position < skip_to:
+            continue
         # 도달하는 문맥이 정해져 있으면(셸·경로·SQL 등) 그 문맥에 유효한 정제 함수 호출은 중첩되어 있어도 그 호출 범위만 깨끗하다. 문맥을 모르면(ANY) 이름만으로 인정하지 않는다
-        clean = _call_is_clean(src, parts, names, cli, ctx, by_name=ctx is not Ctx.ANY) if parts is not None else None
+        clean = _call_is_clean(src, parts, names, cli, ctx, by_name=ctx is not Ctx.ANY)
         if clean:
             ranges.append((n.start_byte, n.end_byte))
-            continue
-        if clean is False:
+            skip_to = after
+        elif clean is False:
             return None
-        stack.extend(n.children)
     return ranges
+
+
+def _calls_below(src: SourceFile, node: Node) -> list[tuple[Node, object, int]]:
+    """node 아래의 호출을 뒤쪽 자식부터 본 순서로 담은 (호출, 이름과 인자, 그 안의 호출이 끝나는 위치). 같은 식을 여러 상태로 되풀이해 판정하므로 한 번만 모은다."""
+    cache: dict[int, list[tuple[Node, object, int]]] = src.memo("calls_below", dict)
+    found = cache.get(node.id)
+    if found is None:
+        calls: list[tuple[Node, object]] = []
+        stack = list(node.children)
+        while stack:
+            n = stack.pop()
+            parts = _call_parts(src, n)
+            if parts is not None:
+                calls.append((n, parts))
+            stack.extend(n.children)
+        found = []
+        for i, (n, parts) in enumerate(calls):
+            after = i + 1
+            while after < len(calls) and n.start_byte <= calls[after][0].start_byte and calls[after][0].end_byte <= n.end_byte:
+                after += 1
+            found.append((n, parts, after))
+        cache[node.id] = found
+    return found
 
 
 def expr_tainted(src: SourceFile, node: Node, names: set[str], cli: bool = False, ctx: Ctx = Ctx.ANY) -> bool:
@@ -305,6 +345,31 @@ def is_tainted(
 
 
 
+_FLOW_TYPES = ASSIGN_TYPES | RETURN_TYPES | DEAD_END_TYPES | IF_TYPES | SWITCH_TYPES | TRY_TYPES | LOOP_TYPES | STATEMENT_PARENTS
+
+
+def _flow_nodes(src: SourceFile, fn_types: set[str], call_types: set[str]) -> set[int]:
+    """자신이나 자손이 상태를 바꾸거나(대입·호출·갈래) 문장 앞 상태를 기록하는 노드의 id"""
+
+    def build() -> set[int]:
+        live: set[int] = set()
+        ancestors: list[tuple[int, int]] = []  # (끝 위치, id). 전위 순서라 끝이 이 노드보다 앞인 것을 빼면 조상만 남는다
+        for node in src.nodes:
+            end = node.end_byte
+            while ancestors and ancestors[-1][0] < end:
+                ancestors.pop()
+            ancestors.append((end, node.id))
+            kind = node.type
+            if kind in _FLOW_TYPES or kind in call_types or kind in fn_types or kind.endswith(MARK_SUFFIXES):
+                for _, ancestor in reversed(ancestors):
+                    if ancestor in live:
+                        break  # 이미 표시한 노드의 조상은 모두 표시되어 있다
+                    live.add(ancestor)
+        return live
+
+    return src.memo("flow_nodes", build)
+
+
 def _join(*states: State) -> State:
     live = [s for s in states if s is not None]
     if not live:
@@ -329,6 +394,7 @@ class _Flow:
         self.returns: list[tuple[Node, frozenset[str]]] = []
         self.fn_types = FUNCTION_TYPES.get(src.lang, set()) if src.lang else set()
         self.call_types = CALL_TYPES.get(src.lang, set()) if src.lang else set()
+        self.flow_children: dict[int, list[Node]] = src.memo("flow_children", dict)
 
     # -- 진입점 --
     def run(self) -> Analysis:
@@ -422,12 +488,20 @@ class _Flow:
         return self._generic(node, state)
 
     def _generic(self, node: Node, state: State) -> State:
-        for child in node.children:
+        children = self.flow_children.get(node.id)
+        if children is None:
+            children = self.flow_children[node.id] = self._children_with_flow(node)
+        for child in children:
             if state is None:
                 return None
-            if child.is_named:
-                state = self.exec(child, state)
+            state = self.exec(child, state)
         return self._apply(node, state)
+
+    def _children_with_flow(self, node: Node) -> list[Node]:
+        """따라갈 자식. 대입·호출·갈래·기록할 문장이 하나도 없는 식은 상태를 바꾸지 않으므로 들어가지 않는다."""
+        live = _flow_nodes(self.src, self.fn_types, self.call_types)
+        statement_parent = node.type in STATEMENT_PARENTS
+        return [c for c in node.children if c.is_named and (statement_parent or c.id in live)]
 
     def _return(self, node: Node, state: frozenset[str]) -> State:
         values = [c for c in node.named_children if "comment" not in c.type]

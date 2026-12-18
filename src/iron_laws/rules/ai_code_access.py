@@ -18,6 +18,7 @@ from iron_laws.engine.project import ProjectContext
 from iron_laws.engine.routes import SENSITIVE_PATH
 from iron_laws.engine.source import SourceFile
 from iron_laws.engine.taint import is_tainted
+from iron_laws.engine.text_match import Markers
 from iron_laws.rules.ai_code_common import (
     AiRule,
 )
@@ -143,6 +144,9 @@ class IdorRule(AiRule):
         return found
 
 
+ROW_POLICY_MARKERS = Markers("supabase", "auth.uid()", ("policy", r"create\s+policy"), ("security", r"row\s+level\s+security"))
+
+
 class DatabaseAccessPolicyRule(AiRule):
     rule_id = "AI-108"
     name = "Supabase·Firebase 접근 규칙 누락/개방 탐지"
@@ -183,8 +187,7 @@ class DatabaseAccessPolicyRule(AiRule):
         sql_files = project.by_kind("sql")
         if not sql_files:
             return []
-        joined = "\n".join(f.code_text for f in project.files if f.kind in ("sql", "code", "json", "toml", "env", "yaml"))
-        if not re.search(r"(?i)supabase|auth\.uid\(\)|create\s+policy|row\s+level\s+security", joined):
+        if not any(ROW_POLICY_MARKERS.in_code(f) for f in project.files if f.kind in ("sql", "code", "json", "toml", "env", "yaml")):
             return []
         enabled = {m.group(1).lower() for m in re.finditer(r"(?is)alter\s+table\s+(?:only\s+)?(?:public\.)?\"?(\w+)\"?\s+enable\s+row\s+level\s+security", "\n".join(f.code_text for f in sql_files))}
         found = []

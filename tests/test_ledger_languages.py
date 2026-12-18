@@ -6,6 +6,8 @@
 
 from pathlib import Path
 
+import pytest
+
 from iron_laws.core.scanner import AuditScanner
 
 JAVA = """import java.sql.*;
@@ -344,3 +346,12 @@ class Documents {
     detections = {(item.line_number, item.confidence.value) for item in report.violations if item.rule_id == "IL-502"}
     assert all(line != 9 for line, _ in detections)
     assert (10, "CONFIRMED") in detections
+
+
+@pytest.mark.parametrize("helper", ["aaa", "zzz"])
+def test_the_state_does_not_depend_on_file_name_order(tmp_path: Path, helper: str):
+    """도우미 함수가 든 파일이 호출하는 파일보다 앞에 오든 뒤에 오든 같은 호출은 같은 판정을 받는다"""
+    (tmp_path / f"{helper}.py").write_text("def wrap(cmd):\n    return cmd\n")
+    (tmp_path / "main.py").write_text(f"import os\nfrom {helper} import wrap\n\n\ndef go():\n    os.system(wrap('ls'))\n")
+    points = AuditScanner(tmp_path).scan().coverage_ledger.points
+    assert [(p.callee, p.state) for p in points] == [("os.system", "evidence_met")]

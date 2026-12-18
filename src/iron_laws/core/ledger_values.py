@@ -53,18 +53,37 @@ STR_METHODS = frozenset(
 ENV_ACCESS_RE = re.compile(r"^os\.(?:environ|getenv)|^environ")
 CLI_INPUT_RE = re.compile(r"\bsys\.argv\b|\binput\s*\(|\bargparse\b|\bsys\.stdin\b")
 MAX_CLOSED_DEPTH = 8
+# 호출자 지도: (파일, 함수 시작 위치) → 호출 위치(파일, 시작, 끝) 목록.
+# 구문 트리는 메모리를 아끼려고 버렸다가 다시 만들므로, 노드나 노드 id가 아니라 소스 위치로 적는다
+CallSite = tuple[str, int, int]
+CallerMap = dict[tuple[str, int], list[CallSite]]
+
+
 @dataclass
 class _Context:
     contract: Contract
-    callers: dict[tuple[str, int], list[tuple[SourceFile, Call]]] = field(default_factory=dict)
+    callers: CallerMap = field(default_factory=dict)
+    sources: dict[str, SourceFile] = field(default_factory=dict)
     modeled: dict[str, list] = field(default_factory=dict)
     rules: dict[str, SinkRule] = field(default_factory=dict)
     spec_sinks: dict[str, list] = field(default_factory=dict)  # 계열별로 사용자가 명세로 더한 싱크
     findings_by_line: dict[tuple[str, str, int], list[tuple[int, list[str]]]] = field(default_factory=dict)
 
+    def call_sites(self, src: SourceFile, fn: Node) -> list[tuple[SourceFile, Call]]:
+        """src에 정의된 함수 fn을 부르는 호출들"""
+        found = []
+        for path, start, end in self.callers.get((src.path.as_posix(), fn.start_byte), ()):
+            caller = self.sources[path]
+            found.append((caller, _calls_by_span(caller)[(start, end)]))
+        return found
+
     def is_spec_sink(self, family: str, callee: str) -> bool:
         """사용자가 명세로 선언한 싱크인지 확인한다. 프로젝트 함수를 지점으로 건너뛸 때 예외로 쓴다."""
         return any(s.callee.search(callee) for s in self.spec_sinks.get(family, ()))
+
+
+def _calls_by_span(src: SourceFile) -> dict[tuple[int, int], Call]:
+    return src.memo("calls_by_span", lambda: {(c.node.start_byte, c.node.end_byte): c for c in iter_calls(src)})
 
 
 class _Closed:
@@ -172,7 +191,7 @@ class _Closed:
         func = next((f for f in iter_functions(self.src) if f.node.id == fn.id), None)
         if func is None:
             return False, f"매개변수 {name}의 호출자를 찾지 못했다"
-        sites = self.ctx.callers.get((self.src.path.as_posix(), fn.id), [])
+        sites = self.ctx.call_sites(self.src, fn)
         if not sites:
             return False, f"매개변수 {name}를 넘기는 호출자를 프로젝트에서 찾지 못했다(외부에서 호출되는 함수일 수 있다)"
         params = [p for p in func.params if self.src.text_of(p) not in ("self", "cls")]

@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 
 from iron_laws.core.config import IronLawsConfig
 from iron_laws.core.contract import Contract, PointState, contract_digest
-from iron_laws.core.ledger_values import _Closed, _Context
+from iron_laws.core.ledger_values import CallerMap, _Closed, _Context
 from iron_laws.core.models import CoverageLedger, FamilyTally, InterestPoint, LedgerFile
 from iron_laws.engine import xfile
 from iron_laws.engine.ast_tools import (
@@ -94,14 +94,14 @@ def _sql_point(callee: str) -> bool:
     return bool(receiver) and bool(DB_RECEIVER_RE.search(receiver))
 
 
-def _build_callers(sources: list[SourceFile]) -> dict[tuple[str, int], list[tuple[SourceFile, Call]]]:
-    callers: dict[tuple[str, int], list[tuple[SourceFile, Call]]] = defaultdict(list)
+def _build_callers(sources: list[SourceFile]) -> CallerMap:
+    callers: CallerMap = defaultdict(list)
     for src in sources:
         if src.lang is not Lang.PYTHON:
             continue
         for call in iter_calls(src):
             for hsrc, fn in resolve_any(src, call.callee, len(call.args)):
-                callers[(hsrc.path.as_posix(), fn.node.id)].append((src, call))
+                callers[(hsrc.path.as_posix(), fn.node.start_byte)].append((src.path.as_posix(), call.node.start_byte, call.node.end_byte))
     return callers
 
 
@@ -270,7 +270,7 @@ def _rule_for(family: str, rule_cls: type[SinkRule], active: list | None) -> Sin
 
 def _prepare_context(inputs: LedgerInputs) -> _Context:
     contract, config, sources, lookup_budget = inputs.contract, inputs.config, inputs.sources, inputs.lookup_budget
-    ctx = _Context(contract=contract)
+    ctx = _Context(contract=contract, sources={s.path.as_posix(): s for s in sources})
     for family, rule_cls in FAMILY_RULES.items():
         rule = _rule_for(family, rule_cls, inputs.rules)
         rule.configure(config)

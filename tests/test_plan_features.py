@@ -785,3 +785,12 @@ def test_sarif_for_single_file_inside_subfolder(tmp_path: Path):
     result = runner.invoke(app, ["audit", str(target), "--format", "sarif"])
     uri = json.loads(result.output)["runs"][0]["results"][0]["locations"][0]["physicalLocation"]["artifactLocation"]["uri"]
     assert uri == "pkg/%ED%95%9C%EA%B8%80%20%ED%8F%B4%EB%8D%94/a%20b.py"
+
+
+def test_overlapping_secrets_are_fully_masked_in_any_order():
+    """앞부분이 같은 비밀이 여러 개여도, 먼저 본 비밀 때문에 다른 비밀의 나머지 글자가 남지 않는다"""
+    from iron_laws.core.redaction import _mask_values
+
+    long, short = "postgres://appuser:first-pass", "postgres://app-other-pass9"
+    for secrets in ([long, short], [short, long]):
+        assert _mask_values("주소 postgres://appuser 끝", secrets) == "주소 **** 끝"

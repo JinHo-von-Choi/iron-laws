@@ -9,6 +9,7 @@
 """
 
 import re
+from collections.abc import Iterable
 
 from iron_laws.core.masking import ASSIGN_RE, MASK, QUOTED_RE
 
@@ -77,11 +78,7 @@ def collect_secret_values(line: str) -> set[str]:
 
 def redact_text(text: str, secrets: set[str] | frozenset[str] = frozenset()) -> str:
     """알려진 비밀 값과 토큰 형식을 가린다."""
-    for secret in sorted(secrets, key=len, reverse=True):
-        if secret and secret in text:
-            text = text.replace(secret, MASK)
-    for secret in secrets:
-        text = _mask_fragments(text, secret)
+    text = _mask_values(text, secrets)
     for pattern in TOKEN_PATTERNS:
         text = pattern.sub(MASK, text)
     text = URL_CREDENTIAL_RE.sub(f"{MASK}:{MASK}", text)
@@ -90,11 +87,24 @@ def redact_text(text: str, secrets: set[str] | frozenset[str] = frozenset()) -> 
     return text
 
 
-def _mask_fragments(text: str, secret: str) -> str:
-    """길이를 제한하다 잘려 나간 긴 비밀의 앞·뒤 조각도 가린다. 긴 비밀(12자 이상)에서 8자 이상 이어지는 조각만 대상이다."""
-    if len(secret) < PARTIAL_SECRET_MIN:
-        return text
+def _mask_values(text: str, secrets: Iterable[str]) -> str:
+    """비밀 값과, 길이를 제한하다 잘려 나간 긴 비밀의 앞·뒤 조각을 가린다.
+    가릴 구간을 원문에서 모두 찾아 합친 뒤 한 번에 지운다. 하나씩 지우면 먼저 지운 값 때문에 겹친 다른 비밀의 나머지 글자가 남는다."""
+    spans = [span for secret in secrets if secret for span in _spans_of(text, secret)]
+    for first, last in reversed(_merge(spans)):
+        text = text[:first] + MASK + text[last:]
+    return text
+
+
+def _spans_of(text: str, secret: str) -> list[tuple[int, int]]:
+    """text에서 비밀 전체가 있는 구간과 조각이 있는 구간. 조각은 긴 비밀(12자 이상)에서 8자 이상 이어지는 것만 본다."""
     spans: list[tuple[int, int]] = []
+    start = text.find(secret)
+    while start >= 0:
+        spans.append((start, start + len(secret)))
+        start = text.find(secret, start + len(secret))
+    if len(secret) < PARTIAL_SECRET_MIN:
+        return spans
     head, tail = secret[:PARTIAL_MIN], secret[-PARTIAL_MIN:]
     start = text.find(head)
     while start >= 0:  # 앞 조각: 비밀과 이어서 일치하는 만큼
@@ -110,9 +120,7 @@ def _mask_fragments(text: str, secret: str) -> str:
             first, k = first - 1, k - 1
         spans.append((first, start + PARTIAL_MIN))
         start = text.find(tail, start + PARTIAL_MIN)
-    for first, last in sorted(_merge(spans), reverse=True):
-        text = text[:first] + MASK + text[last:]
-    return text
+    return spans
 
 
 def _merge(spans: list[tuple[int, int]]) -> list[tuple[int, int]]:

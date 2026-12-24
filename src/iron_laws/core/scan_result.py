@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from iron_laws.core.baseline import apply_baseline
-from iron_laws.core.gating import blocks, stage_policy
+from iron_laws.core.gating import finding_blocks, reaches_threshold, stage_policy
 from iron_laws.core.models import (
     ApprovalCheck,
     AuditReport,
@@ -26,7 +26,6 @@ from iron_laws.core.redaction import (
 from iron_laws.core.scan_constants import (
     INCOMPLETE_GRADE,
     NOT_SCANNED_GRADE,
-    SEVERITY_ORDER,
     tool_version,
 )
 from iron_laws.engine.source import SourceFile
@@ -59,9 +58,9 @@ class ScanResultBuilder:
                 Diagnostic(kind="stage", severity="warning", file_path=found[0], message=f"배포 설정({', '.join(found[:3])})이 있는데 단계가 prototype입니다. 링크를 공유하거나 배포한다면 `stage: launch`로 올리십시오.")
             )
 
-    def stage_policy(self) -> dict | None:
-        """설정의 단계에 맞는 차단 정책. 단계가 없으면 None이며 fail_on만으로 판정한다"""
-        return stage_policy(self.config.stage, self.config.fail_on.value)
+    def stage_policy(self) -> dict:
+        """설정의 단계와 실패 기준에 맞는 차단 정책"""
+        return stage_policy(self.config.stage, self.config.fail_on.value, self.config.block_review)
 
     def _assemble_report(self, inputs: ScanResultInputs) -> AuditReport:
         sources, violations = inputs.sources, inputs.violations
@@ -192,12 +191,9 @@ class ScanResultBuilder:
             and v.approval_status != "approved"  # 전제가 유지되는 유효한 승인은 받아들인 지적이다. 전제가 바뀐 승인은 다시 센다
         ]
         policy = self.stage_policy()
-        fail_on = self.config.fail_on.value
-        summary.is_passed = not any(blocks(v.rule_id, v.severity.value, v.confidence.value, v.layer.value, policy, fail_on, v.tags) for v in counted)
-        if policy is not None:  # 단계 정책 때문에 막지 않고 알리기만 한 지적(fail_on 이상)
-            self._stage_advisory = sum(
-                1 for v in counted if SEVERITY_ORDER[v.severity] >= SEVERITY_ORDER[self.config.fail_on] and not blocks(v.rule_id, v.severity.value, v.confidence.value, v.layer.value, policy, fail_on, v.tags)
-            )
+        summary.is_passed = not any(finding_blocks(v, policy) for v in counted)
+        # fail_on 이상이지만 막지 않고 알리기만 한 지적
+        self._stage_advisory = sum(1 for v in counted if reaches_threshold(v.severity.value, policy) and not finding_blocks(v, policy))
 
         summary.contract_mode = ledger.contract_mode
         summary.contract_status = ledger.status
@@ -250,10 +246,8 @@ class ScanResultBuilder:
             metadata["file_coverage"] = self._file_coverage
         if self.baseline is not None:
             metadata["baseline"] = {"entries": len(self.baseline.entries), "tool_version": self.baseline.tool_version}
-        policy = self.stage_policy()
-        if policy is not None:
-            metadata["stage_policy"] = policy
-            metadata["stage_advisory_count"] = getattr(self, "_stage_advisory", 0)
+        metadata["stage_policy"] = self.stage_policy()
+        metadata["stage_advisory_count"] = getattr(self, "_stage_advisory", 0)
         tenancy = getattr(self, "_tenancy", None)
         if tenancy is not None:
             metadata["tenancy"] = {"rows": tenancy[:MAX_ROUTE_ROWS], "truncated": len(tenancy) > MAX_ROUTE_ROWS}

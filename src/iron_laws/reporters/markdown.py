@@ -5,6 +5,7 @@
 """
 
 from iron_laws.core.display import display_text, md_block, md_cell, md_cell_code, md_inline
+from iron_laws.core.gating import advisory_text
 from iron_laws.core.models import AuditReport, Confidence, Violation
 from iron_laws.reporters.coverage import (
     STATUS_MANUAL,
@@ -297,11 +298,14 @@ def generate_markdown_report(report: AuditReport, rules: list[BaseRule] | None =
 
     md.append("## 4. 총평 및 시정조치 요구사항\n")
     if s.is_passed:
-        md.append("탑재된 규칙 기준으로 설정한 실패 기준 이상의 지적이 없습니다. 이 결과는 전체 보안약점 항목의 준수를 보증하지 않습니다.\n")
+        md.append("탑재된 규칙 기준으로 통과를 막는 지적이 없습니다. 이 결과는 전체 보안약점 항목의 준수를 보증하지 않습니다.\n")
     else:
         md.append(
-            "설정한 실패 기준 이상의 결함이 식별되어 **[미통과]**로 판정합니다. 상기 지적사항의 고치는 방법을 반영한 뒤 다시 점검하십시오.\n"
+            "통과를 막는 결함이 식별되어 **[미통과]**로 판정합니다. 상기 지적사항의 고치는 방법을 반영한 뒤 다시 점검하십시오.\n"
         )
+    advisory = advisory_text(report.metadata)
+    if advisory:
+        md.append(advisory + "\n")
     if rules is not None:
         md.extend(_coverage_section(report, rules))
         md.extend(_design_section(report, rules))

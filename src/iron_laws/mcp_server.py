@@ -18,6 +18,7 @@ from typing import Any
 import yaml
 
 from iron_laws.core.config import ConfigError
+from iron_laws.core.gating import advisory_text
 from iron_laws.core.paths import OutsideRootError, resolve_within
 
 MAX_FINDINGS = 200
@@ -179,6 +180,7 @@ class IronLawsTools:
         ]
         response = {
             "passed": summary.is_passed,
+            "not_blocking": advisory_text(report.metadata),
             "scan_status": summary.scan_status,
             "files_scanned": summary.total_files_scanned,
             "findings_total": len(report.violations),

@@ -63,7 +63,7 @@ uv tool install 'iron-laws[mcp,docx,hwpx] @ git+https://github.com/JinHo-von-Cho
 
 ```bash
 iron-laws init --vibe      # 처음 한 번: 설정, 구조 틀 안내, 에이전트 연결 안내, 먼저 고칠 것 3개
-iron-laws check .          # 점검. HIGH 이상 지적이 있으면 종료코드 1
+iron-laws check .          # 점검. HIGH 이상 확정 지적이 있으면 종료코드 1
 iron-laws fix-prompt .     # 코딩 AI에게 붙여 넣을 수정 지시문
 ```
 

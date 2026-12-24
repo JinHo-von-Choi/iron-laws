@@ -78,12 +78,14 @@ def config_changes(trusted_text: str, candidate_text: str) -> tuple[list[str], l
     b_stage, a_stage = before.get("stage"), after.get("stage")
     if a_stage != b_stage:
         (looser if STAGE_RANK.get(str(a_stage), 3) < STAGE_RANK.get(str(b_stage), 3) else other).append(f"stage를 바꿨다({b_stage} → {a_stage})")
+    if bool(before.get("block_review")) != bool(after.get("block_review")):
+        (other if after.get("block_review") else looser).append("block_review를 켰다" if after.get("block_review") else "block_review를 꺼서 '확인 필요' 지적이 통과를 막지 않는다")
     for key, value in (after.get("limits") or {}).items():
         old = (before.get("limits") or {}).get(key)
         if isinstance(value, (int, float)) and isinstance(old, (int, float)) and value != old:
             loosened = (value < old) if key in LOOSER_WHEN_LARGER_EXCEPT else (value > old)
             (looser if loosened else other).append(f"limits.{key}를 바꿨다({old} → {value})")
-    handled = {"disabled_rules", "excludes", "enabled_rules", "include_extensions", "fail_on", "respect_gitignore", "stage", "limits"}
+    handled = {"disabled_rules", "excludes", "enabled_rules", "include_extensions", "fail_on", "respect_gitignore", "stage", "block_review", "limits"}
     for key in sorted((set(before) | set(after)) - handled):
         if before.get(key) != after.get(key):
             other.append(f"{key}를 바꿨다")

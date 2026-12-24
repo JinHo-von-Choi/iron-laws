@@ -13,7 +13,7 @@ from rich.table import Table
 
 from iron_laws.commands.common import app, console, err
 from iron_laws.core.config import CONFIG_NAMES, IronLawsConfig
-from iron_laws.core.gating import STAGE_QUESTIONS, STAGES, blocks, stage_policy
+from iron_laws.core.gating import STAGE_QUESTIONS, STAGES, finding_blocks, stage_policy
 
 stage_app = typer.Typer(help="프로젝트 단계(prototype·launch·production): 단계에 따라 통과를 막는 지적이 달라집니다")
 app.add_typer(stage_app, name="stage")
@@ -24,7 +24,7 @@ def _ask_stage() -> str | None:
     """터미널에 연결됐을 때만 단계를 묻는다. 빈 답이면 단계 없이 만든다"""
     if not sys.stdin.isatty():
         return None
-    console.print("프로젝트가 지금 어느 단계입니까? (비우면 단계 없이 fail_on만으로 판정합니다)")
+    console.print("프로젝트가 지금 어느 단계입니까? (비우면 단계 없이 fail_on 이상의 확정 지적이 통과를 막습니다)")
     for i, stage in enumerate(STAGES, start=1):
         console.print(f"  {i}. {stage}: {STAGE_QUESTIONS[stage]}")
     answer = typer.prompt("번호", default="", show_default=False).strip()
@@ -172,14 +172,11 @@ def stage_preview_command(
         raise typer.Exit(2) from e
     report = scanner.scan()
     fail_on = scanner.config.fail_on.value
-    now, then = stage_policy(scanner.config.stage, fail_on), stage_policy(target, fail_on)
-
-    def blocked(v, policy) -> bool:
-        return blocks(v.rule_id, v.severity.value, v.confidence.value, v.layer.value, policy, fail_on, v.tags)
-
-    gained = [v for v in report.violations if blocked(v, then) and not blocked(v, now)]
-    lost = [v for v in report.violations if blocked(v, now) and not blocked(v, then)]
-    current = scanner.config.stage or "(없음: fail_on만으로 판정)"
+    block_review = scanner.config.block_review
+    now, then = stage_policy(scanner.config.stage, fail_on, block_review), stage_policy(target, fail_on, block_review)
+    gained = [v for v in report.violations if finding_blocks(v, then) and not finding_blocks(v, now)]
+    lost = [v for v in report.violations if finding_blocks(v, now) and not finding_blocks(v, then)]
+    current = scanner.config.stage or "(없음)"
     console.print(f"지금 단계: {current} → 미리 볼 단계: {target} ({STAGE_QUESTIONS[target]})")
     console.print(f"새로 막히는 지적 {len(gained)}건, 더는 막지 않는 지적 {len(lost)}건")
     for title, rows in (("새로 막히는 지적", gained), ("더는 막지 않는 지적", lost)):

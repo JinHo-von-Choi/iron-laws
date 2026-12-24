@@ -2,6 +2,7 @@
 코딩 에이전트 훅: 편집 직후, 종료 직전, 세션 시작 세 시점의 입력 해석과 응답 조립.
 입력·응답 형식은 에이전트별 공식 훅 문서를 따른다.
 - Claude Code: PostToolUse·Stop은 종료코드 2와 표준 오류로 되돌리고, SessionStart는 표준 출력 글을 문맥으로 쓴다.
+  막지 않고 알리기만 할 내용은 PostToolUse의 `hookSpecificOutput.additionalContext`로 전한다.
 - Codex CLI: PostToolUse·Stop은 종료코드 2와 표준 오류로 되돌리고, SessionStart는 표준 출력 글을 문맥으로 쓴다.
   apply_patch의 `tool_input.command`에 든 패치 본문에서 바뀐 파일을 읽는다.
 - Cursor: afterFileEdit는 응답 통로가 없어 편집한 파일만 기록하고, stop이 `followup_message`로, sessionStart가 `additional_context`로 알린다.
@@ -20,12 +21,16 @@ import subprocess
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from iron_laws.core.display import UNTRUSTED_NOTE, display_text
 from iron_laws.core.git_safe import run_git
 from iron_laws.core.hook_protocol import AGENTS as AGENTS
 from iron_laws.core.hook_protocol import HookResult as HookResult
-from iron_laws.core.models import Severity, Violation
+from iron_laws.core.models import Confidence, Severity, Violation
+
+if TYPE_CHECKING:
+    from iron_laws.core.config import IronLawsConfig
 
 logger = logging.getLogger(__name__)
 
@@ -157,9 +162,9 @@ def project_root(target: Path, cwd: Path | None = None) -> Path:
     return folder
 
 
-def _scan_in_project(target: Path, cwd: Path | None) -> tuple[list[Violation], str | None, list[str], bool]:
+def _scan_in_project(target: Path, cwd: Path | None) -> tuple[list[Violation], "IronLawsConfig", list[str], bool]:
     """파일 하나를 그 파일이 속한 프로젝트의 설정·기준선·상대 경로로 점검한다. 설정에서 제외한 파일이면 빈 결과다.
-    기준선이 있으면 기준선에 없던 지적과 다시 볼 지적만 돌려준다. 함께 돌려주는 값은 그 프로젝트 설정의 단계(stage)와
+    기준선이 있으면 기준선에 없던 지적과 다시 볼 지적만 돌려준다. 함께 돌려주는 값은 그 프로젝트의 설정과
     점검하지 못한 사유(오류 진단), 구문 분석을 포함한 점검 완료 여부다."""
     from iron_laws.core.baseline import load_baseline
     from iron_laws.core.config import ConfigError, load_config
@@ -169,7 +174,7 @@ def _scan_in_project(target: Path, cwd: Path | None) -> tuple[list[Violation], s
     config, _source = load_config(root)
     rel = target.resolve().relative_to(root)
     if AuditScanner(root, config=config.model_copy(deep=True))._matching_exclude(target.resolve()) is not None:
-        return [], config.stage, [], False
+        return [], config, [], False
     baseline_path = root / BASELINE_NAME
     baseline = None
     if baseline_path.is_file():
@@ -185,25 +190,30 @@ def _scan_in_project(target: Path, cwd: Path | None) -> tuple[list[Violation], s
         violations = [v for v in violations if v.baseline_status is None or v.baseline_status.value in ("new", "review")]
     gaps = [d.message for d in report.diagnostics if d.severity == "error"]
     checked = report.summary.scan_status == "complete" and not any(d.kind == "parse" for d in report.diagnostics)
-    return violations, config.stage, gaps, checked
+    return violations, config, gaps, checked
 
 
-def blocking_findings(files: list[Path], threshold: Severity, cwd: Path | None = None, gaps: list[tuple[Path, str]] | None = None, checked_files: list[str] | None = None) -> list[tuple[Path, Violation]]:
-    """막을 지적. 프로젝트 설정에 단계(stage)가 있으면 단계 정책으로, 없으면 threshold 이상 심각도로 정한다(core/gating.py)
-    gaps를 주면 점검하지 못한 파일과 사유를 거기에 더한다."""
-    from iron_laws.core.gating import blocks, stage_policy
+def blocking_findings(files: list[Path], threshold: Severity, cwd: Path | None = None, gaps: list[tuple[Path, str]] | None = None, checked_files: list[str] | None = None,
+                      reviews: list[tuple[Path, Violation]] | None = None) -> list[tuple[Path, Violation]]:
+    """막을 지적. 프로젝트 설정의 단계(stage)와 block_review, threshold로 정한다(core/gating.py)
+    gaps를 주면 점검하지 못한 파일과 사유를, reviews를 주면 threshold 이상이지만 확정이 아니라서 막지 않은 지적을 거기에 더한다."""
+    from iron_laws.core.gating import finding_blocks, reaches_threshold, stage_policy
 
     found: list[tuple[Path, Violation]] = []
     for target in files:
         if not target.is_file():
             continue
-        violations, stage, reasons, checked = _scan_in_project(target, cwd)
+        violations, config, reasons, checked = _scan_in_project(target, cwd)
         if checked and checked_files is not None:
             checked_files.append(target.resolve().as_posix())
         if gaps is not None:
             gaps.extend((target, reason) for reason in reasons)
-        policy = stage_policy(stage, threshold.value)
-        found.extend((target, v) for v in violations if blocks(v.rule_id, v.severity.value, v.confidence.value, v.layer.value, policy, threshold.value, v.tags))
+        policy = stage_policy(config.stage, threshold.value, config.block_review)
+        for v in violations:
+            if finding_blocks(v, policy):
+                found.append((target, v))
+            elif reviews is not None and config.stage != "prototype" and v.confidence is Confidence.REVIEW and reaches_threshold(v.severity.value, policy):
+                reviews.append((target, v))
     return found
 
 
@@ -235,6 +245,35 @@ def build_session_index(agent: str, session: str, cwd: Path) -> None:
         hook_index.save(_index_file(agent, session), index)
 
 
+def _first_time(agent: str, session: str, keys: list[str]) -> list[str]:
+    """keys 가운데 이번 세션에서 아직 알리지 않은 것. 돌려준 것은 알린 것으로 적어 둔다"""
+    seen_file = _state_file(agent, session).with_suffix(".notes.json")
+    try:
+        seen = set(json.loads(seen_file.read_text(encoding="utf-8")))
+    except (OSError, ValueError):  # iron-laws: ignore[IL-301] 알린 기록이 없으면 처음 알리는 것으로 본다
+        seen = set()
+    fresh = [key for key in keys if key not in seen]
+    if fresh:
+        try:
+            seen_file.write_text(json.dumps(sorted(seen.union(fresh))), encoding="utf-8")
+        except OSError as exc:
+            logger.debug("알린 기록을 쓰지 못했습니다: %s", exc)
+    return fresh
+
+
+def review_notes(agent: str, session: str, reviews: list[tuple[Path, Violation]], limit: int) -> str:
+    """막지 않은 `확인 필요` 지적. 같은 지적은 세션에서 한 번만 알린다"""
+    rows = {f"review:{v.finding_id or f'{v.rule_id}:{v.file_path.as_posix()}:{v.line_number}'}": v for _, v in reviews}
+    fresh = [rows[key] for key in _first_time(agent, session, list(rows))]
+    if not fresh:
+        return ""
+    lines = [f"오철칙: 막지 않은 `확인 필요` 지적이 {len(fresh)}건 있습니다. 외부 입력이 실제로 닿는지 보고, 맞으면 고치십시오.", UNTRUSTED_NOTE]
+    lines += [f"- {v.rule_id} {v.severity.value} {display_text(v.file_path.as_posix())}:{v.line_number} {display_text(v.message)}" for v in fresh[:limit]]
+    if len(fresh) > limit:
+        lines.append(f"- … 외 {len(fresh) - limit}건")
+    return "\n".join(lines) + "\n"
+
+
 def duplicate_notes(agent: str, session: str, files: list[Path], threshold: Severity, cwd: Path | None) -> str:
     """이번 세션에 새로 만든 함수가 이미 있는 함수와 거의 같으면 알린다. 단계 정책이 ARC-204를 막을 때(production, 또는 threshold가 MEDIUM 이하)만 알린다.
     같은 알림은 세션에서 한 번만 한다"""
@@ -244,27 +283,17 @@ def duplicate_notes(agent: str, session: str, files: list[Path], threshold: Seve
     index = hook_index.load(_index_file(agent, session))
     if index is None:
         return ""
-    seen_file = _state_file(agent, session).with_suffix(".notes.json")
-    try:
-        seen = set(json.loads(seen_file.read_text(encoding="utf-8")))
-    except (OSError, ValueError):  # iron-laws: ignore[IL-301] 알린 기록이 없으면 처음 알리는 것으로 본다
-        seen = set()
-    lines: list[str] = []
+    hints: dict[str, str] = {}
     for target in files:
         root, config = _project_config(target, cwd)
-        if not blocks("ARC-204", "MEDIUM", "CONFIRMED", "ARCHITECTURE", stage_policy(config.stage, threshold.value), threshold.value):
+        if not blocks("ARC-204", "MEDIUM", "CONFIRMED", "ARCHITECTURE", stage_policy(config.stage, threshold.value, config.block_review)):
             continue
         for hint in hook_index.new_duplicates(index, target, target.resolve().relative_to(root).as_posix(), config):
             key = f"{hint.path}:{hint.name}:{hint.other_path}:{hint.other_name}"
-            if key not in seen:
-                seen.add(key)
-                lines.append(f"- ARC-204 {hint.text()}")
+            hints.setdefault(key, f"- ARC-204 {hint.text()}")
+    lines = [hints[key] for key in _first_time(agent, session, list(hints))]
     if not lines:
         return ""
-    try:
-        seen_file.write_text(json.dumps(sorted(seen)), encoding="utf-8")
-    except OSError as exc:
-        logger.debug("알린 기록을 쓰지 못했습니다: %s", exc)
     return "오철칙: 이미 있는 함수와 거의 같은 함수를 새로 만들었습니다.\n" + "\n".join(lines) + "\n"
 
 
@@ -275,7 +304,7 @@ def structure_findings(files: list[Path], threshold: Severity, cwd: Path | None)
     """종료 직전에 프로젝트 전체로 순환(ARC-203)·계층 위반(ARC-207)을 보고, 이번 세션에 편집한 파일의 지적 가운데 막을 것만 돌려준다"""
     from iron_laws.core.baseline import load_baseline
     from iron_laws.core.config import ConfigError
-    from iron_laws.core.gating import blocks, stage_policy
+    from iron_laws.core.gating import finding_blocks, stage_policy
     from iron_laws.core.scanner import AuditScanner
 
     by_root: dict[Path, list[Path]] = {}
@@ -290,7 +319,7 @@ def structure_findings(files: list[Path], threshold: Severity, cwd: Path | None)
         except ConfigError as exc:
             logger.debug("구조 점검을 건너뜁니다: %s", exc)
             continue
-        policy = stage_policy(config.stage, threshold.value)
+        policy = stage_policy(config.stage, threshold.value, config.block_review)
         scoped = config.model_copy(deep=True)
         scoped.enabled_rules = ["ARC-203", "ARC-207"]
         scoped.limits.max_wall_seconds = STRUCTURE_SECONDS
@@ -300,7 +329,7 @@ def structure_findings(files: list[Path], threshold: Severity, cwd: Path | None)
             target = rels.get(v.file_path.as_posix())
             if target is None or (baseline is not None and v.baseline_status is not None and v.baseline_status.value == "existing"):
                 continue
-            if blocks(v.rule_id, v.severity.value, v.confidence.value, v.layer.value, policy, threshold.value, v.tags):
+            if finding_blocks(v, policy):
                 found.append((target, v))
     return found
 
@@ -410,7 +439,8 @@ def handle(agent: str, payload: dict, threshold: Severity, limit: int, forced: s
     touched = [f for f in files if is_protected(f, root, globs)]
     gaps: list[tuple[Path, str]] = []
     checked_files: list[str] = []
-    found = blocking_findings(files, threshold, event.cwd, gaps, checked_files)
+    reviews: list[tuple[Path, Violation]] = []
+    found = blocking_findings(files, threshold, event.cwd, gaps, checked_files, reviews)
     parts = [protected_notice(touched, root)] if touched else []
     if found:
         parts.append(feedback_text(found, threshold, limit, "고친 뒤 다시 저장하십시오."))
@@ -419,7 +449,13 @@ def handle(agent: str, payload: dict, threshold: Severity, limit: int, forced: s
     notes = duplicate_notes(agent, event.session, files, threshold, event.cwd)
     if notes:
         parts.append(notes)
-    result = _respond(agent, "edit", "".join(parts), event) if parts else HookResult()
+    unblocked = review_notes(agent, event.session, reviews, limit) if parts or agent == "claude-code" else ""
+    if parts:
+        result = _respond(agent, "edit", "".join([*parts, unblocked]), event)
+    elif unblocked:  # 종료코드 0으로 두고 참고할 내용만 에이전트에 전한다
+        result = HookResult(0, json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": unblocked}}, ensure_ascii=False))
+    else:
+        result = HookResult()
     result.checked_files = checked_files
     return result
 
@@ -511,6 +547,8 @@ def policy_changes(path: Path, root: Path) -> list[str]:
     old_stage, new_stage = before.get("stage"), now.get("stage")
     if old_stage in stages and (new_stage not in stages or stages.index(new_stage) < stages.index(old_stage)):
         notes.append(f"단계를 {old_stage}에서 {new_stage or '(없음)'}로 낮췄습니다(통과를 막는 지적이 줄어듦)")
+    if before.get("block_review") and not now.get("block_review"):
+        notes.append("block_review를 껐습니다('확인 필요' 지적이 더는 통과를 막지 않음)")
     for key, label in (("excludes", "점검 제외 경로"), ("disabled_rules", "끈 규칙")):
         added = sorted(set(map(str, now.get(key) or [])) - set(map(str, before.get(key) or [])))
         if added:

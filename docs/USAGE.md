@@ -5,7 +5,7 @@
 ## 명령 목록
 
 ```bash
-iron-laws check .                          # 점검. HIGH 이상 지적이 있으면 종료코드 1
+iron-laws check .                          # 점검. HIGH 이상 확정 지적이 있으면 종료코드 1
 iron-laws fix-prompt .                     # 코딩 AI에게 붙여 넣을 수정 지시문
 iron-laws audit . --format markdown -o report.md     # 행안부 49개 항목별 점검 현황
 iron-laws audit . --format sarif -o iron-laws.sarif  # GitHub Code Scanning용 SARIF
@@ -31,7 +31,9 @@ iron-laws check . --build-manifest git     # git 추적 파일과 대조해 빠�
 
 ## 프로젝트 단계
 
-`stage`를 정하면 프로젝트 단계에 맞춰 통과를 막는 지적의 범주가 바뀝니다. 정하지 않으면 심각도가 `fail_on` 이상인 지적이 모두 통과를 막습니다.
+`stage`를 정하면 프로젝트 단계에 맞춰 통과를 막는 지적의 범주가 바뀝니다. 정하지 않으면 심각도가 `fail_on` 이상인 확정 지적이 모두 통과를 막습니다.
+
+외부 입력이 실제로 닿는지 확인하지 못한 지적은 `확인 필요`로 나옵니다. 이런 지적은 통과를 막지 않고 건수를 알려 줍니다. `확인 필요`까지 막으려면 설정에 `block_review: true`를 적습니다. `launch`에도 적용되고, 심각도 기준이 없는 `prototype`은 달라지지 않습니다.
 
 | 단계 | 언제 | 통과를 막는 지적 |
 |---|---|---|
@@ -150,6 +152,7 @@ except ImportError:  # iron-laws: ignore[IL-301] 선택 의존성이 없으면 �
 
 ```yaml
 fail_on: HIGH            # CRITICAL, HIGH, MEDIUM, LOW
+block_review: false      # 켜면 fail_on 이상의 '확인 필요' 지적도 통과를 막음
 excludes: [".git", "node_modules", "dist"]
 disabled_rules: ["ARC-206"]
 policies:

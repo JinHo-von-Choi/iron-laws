@@ -6,6 +6,7 @@
 
 import json
 import subprocess
+import uuid
 from pathlib import Path
 
 from typer.testing import CliRunner
@@ -21,16 +22,18 @@ runner = CliRunner()
 LEAK = 'import logging\nTOKEN = input()\nprint("token", TOKEN)\n'  # AI-112(민감정보 출력, HIGH)
 
 
-def test_stage_unset_keeps_config_hash_and_report_config():
+def test_unset_gate_options_keep_config_hash_and_report_config():
     config = IronLawsConfig()
     assert "stage" not in json.loads(config.hash_json())  # 단계를 쓰지 않는 프로젝트의 지문은 1.13.0과 같다
     assert "stage" not in config.report_dump()
     assert "stage" in json.loads(IronLawsConfig(stage="launch").hash_json())
+    assert "block_review" not in json.loads(config.hash_json()) and "block_review" not in config.report_dump()
+    assert IronLawsConfig(block_review=True).report_dump()["block_review"] is True
 
 
 def test_each_stage_blocks_its_categories():
     def b(stage, rule, sev, conf, layer, tags=()):
-        return blocks(rule, sev, conf, layer, stage_policy(stage, "HIGH"), "HIGH", tags)
+        return blocks(rule, sev, conf, layer, stage_policy(stage, "HIGH"), tags)
 
     assert b("prototype", "IL-101", "CRITICAL", "CONFIRMED", "STANDARD")
     assert b("prototype", "IL-504", "CRITICAL", "CONFIRMED", "STANDARD")
@@ -44,7 +47,42 @@ def test_each_stage_blocks_its_categories():
     assert b("production", "ARC-207", "MEDIUM", "CONFIRMED", "ARCHITECTURE", ["contract"])
     assert not b("production", "ARC-207", "MEDIUM", "REVIEW", "ARCHITECTURE")  # 계약 없이 폴더 이름으로 추정한 계층 위반
     assert b("production", "AI-112", "HIGH", "REVIEW", "AI_CODE")
-    assert blocks("AI-112", "HIGH", "REVIEW", "AI_CODE", None, "HIGH")  # 단계가 없으면 fail_on만 본다
+    assert b(None, "AI-112", "HIGH", "CONFIRMED", "AI_CODE") and b(None, "ARC-203", "HIGH", "CONFIRMED", "ARCHITECTURE")
+    assert not b(None, "AI-112", "HIGH", "REVIEW", "AI_CODE")  # 단계가 없으면 fail_on 이상의 확정 지적만 막는다
+
+
+def test_block_review_also_blocks_review_findings():
+    def b(stage, conf, sev="HIGH"):
+        return blocks("AI-112", sev, conf, "AI_CODE", stage_policy(stage, "HIGH", block_review=True))
+
+    assert b(None, "REVIEW") and b("launch", "REVIEW")
+    assert not b(None, "REVIEW", "MEDIUM") and not b("prototype", "REVIEW")
+
+
+REVIEW_ONLY = "def find(cur, name):\n    cur.execute(f\"SELECT * FROM t WHERE n = '{name}'\")\n"  # IL-501 확인 필요(입력이 닿는지 모른다)
+
+
+def test_review_finding_passes_by_default_and_is_announced(tmp_path: Path):
+    (tmp_path / "db.py").write_text(REVIEW_ONLY, encoding="utf-8")
+    result = runner.invoke(app, ["check", str(tmp_path)])
+    assert result.exit_code == 0 and "통과를 막지 않은 지적이 1건" in result.output.replace("\n", "")
+    report = AuditScanner(tmp_path).scan().model_dump(mode="json")
+    assert verify_report(report).ok
+    # 차단 정책이 적혀 있지 않은 이전 형식의 보고서는 그때의 기준(확정 여부와 관계없이 차단)으로 검증한다
+    old = {**report, "schema_version": "1.10", "metadata": {k: v for k, v in report["metadata"].items() if not k.startswith("stage_")}}
+    assert not verify_report(old).ok
+    (tmp_path / ".iron-laws.yml").write_text("block_review: true\n", encoding="utf-8")
+    assert runner.invoke(app, ["check", str(tmp_path)]).exit_code == 1
+    assert verify_report(AuditScanner(tmp_path).scan().model_dump(mode="json")).ok
+
+
+def test_hook_tells_review_findings_once_without_blocking(tmp_path: Path):
+    (tmp_path / "db.py").write_text(REVIEW_ONLY, encoding="utf-8")
+    edit = json.dumps({"hook_event_name": "PostToolUse", "session_id": uuid.uuid4().hex, "cwd": str(tmp_path), "tool_input": {"file_path": "db.py"}})
+    first = runner.invoke(app, ["hook", "claude-code"], input=edit)
+    assert first.exit_code == 0
+    assert "IL-501" in json.loads(first.stdout)["hookSpecificOutput"]["additionalContext"]
+    assert runner.invoke(app, ["hook", "claude-code"], input=edit).stdout == ""
 
 
 def _project(tmp_path: Path, stage: str | None) -> Path:
@@ -58,7 +96,7 @@ def _project(tmp_path: Path, stage: str | None) -> Path:
 
 def test_report_records_policy_and_verifier_agrees(tmp_path: Path):
     plain = AuditScanner(_project(tmp_path, None)).scan()
-    assert not plain.summary.is_passed and "stage_policy" not in plain.metadata
+    assert not plain.summary.is_passed and plain.metadata["stage_policy"]["stage"] is None
     proto = AuditScanner(_project(tmp_path, "prototype")).scan()
     assert proto.summary.is_passed
     assert proto.metadata["stage_policy"]["stage"] == "prototype" and proto.metadata["stage_advisory_count"] >= 1
@@ -105,6 +143,10 @@ def test_lowering_stage_is_reported_as_weakening(tmp_path: Path):
     git("commit", "-qm", "c")
     config.write_text("stage: prototype\n", encoding="utf-8")
     assert any("단계를 production에서 prototype로 낮췄습니다" in n for n in policy_changes(config, tmp_path))
+    config.write_text("block_review: true\n", encoding="utf-8")
+    git("commit", "-qam", "c")
+    config.write_text("fail_on: HIGH\n", encoding="utf-8")
+    assert any("block_review를 껐습니다" in n for n in policy_changes(config, tmp_path))
 
 
 def test_launch_blocks_missing_ci_and_readiness_table(tmp_path: Path):

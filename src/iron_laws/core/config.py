@@ -304,7 +304,11 @@ class IronLawsConfig(BaseModel):
     disabled_rules: list[str] = Field(default_factory=list)
     stage: Literal["prototype", "launch", "production"] | None = Field(
         default=None,
-        description="프로젝트 단계. 단계에 따라 통과를 막는 지적의 범주가 정해진다(core/gating.py). 비우면 fail_on만으로 판정한다",
+        description="프로젝트 단계. 단계에 따라 통과를 막는 지적의 범주가 정해진다(core/gating.py). 비우면 fail_on 이상의 확정 지적이 막는다",
+    )
+    block_review: bool = Field(
+        default=False,
+        description="true면 fail_on 이상의 '확인 필요' 지적도 통과를 막는다 (기본은 확정 지적만)",
     )
 
     def _unset_optional(self) -> dict:
@@ -314,6 +318,8 @@ class IronLawsConfig(BaseModel):
             exclude["policies"] = {"entry_points"}
         if self.stage is None:
             exclude["stage"] = True
+        if not self.block_review:
+            exclude["block_review"] = True
         return exclude
 
     def hash_json(self) -> str:
@@ -323,7 +329,8 @@ class IronLawsConfig(BaseModel):
 
     def report_dump(self) -> dict:
         """보고서 metadata.config에 적는 설정. 기본값인 선택 항목은 뺀다"""
-        return self.model_dump(mode="json", exclude={"stage"} if self.stage is None else None)
+        unset = self._unset_optional()
+        return self.model_dump(mode="json", exclude={name for name in ("stage", "block_review") if name in unset})
 
 
 CONFIG_NAMES = (".iron-laws.yml", ".iron-laws.yaml")

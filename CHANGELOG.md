@@ -5,6 +5,25 @@
 
 ## [Unreleased]
 
+### Changed
+
+- `stage`를 정하지 않은 프로젝트에서 `확인 필요` 지적이 더는 통과를 막지 않는다. `fail_on` 이상의 확정 지적만 막고, 막지 않은 `확인 필요` 지적은 건수를 알린다. 이전처럼 막으려면 설정에 `block_review: true`를 적는다. `확인 필요` 지적 때문에 실패하던 CI는 통과로 바뀔 수 있다.
+- 에이전트 편집 훅도 같은 기준으로 막는다. Claude Code에는 막지 않은 `확인 필요` 지적을 세션에서 한 번씩 알린다.
+- 보고서 형식 1.11: `metadata.stage_policy`와 `metadata.stage_advisory_count`를 `stage`가 없는 보고서에도 적는다. 독립 검증기는 이 항목이 없는 이전 보고서를 이전 기준으로 검증한다.
+- `check`(MCP)의 응답에 `not_blocking`을 더한다. 통과를 막지 않은 지적의 안내이며 없으면 빈 글이다.
+
+### Added
+
+- 라우트 함수가 매개변수로 받는 외부 입력을 추적한다. FastAPI의 라우트 매개변수와 Pydantic 모델 필드, Flask 경로 변수, Django 뷰의 경로 변수와 `self.kwargs`, NestJS의 `@Query`·`@Param`·`@Body`·`@Headers`가 대상이다. 정수·UUID·Enum·`Literal`처럼 프레임워크가 형식을 검사하는 값과 `Depends`는 뺀다. 이 프레임워크를 쓰는 프로젝트는 SQL, 명령, 경로, SSRF 등의 확정 지적이 늘 수 있다.
+- SSRF(IL-506)가 `httpx`, `aiohttp`, `requests`의 클라이언트 객체로 보낸 요청을 변수 이름과 관계없이 찾는다. `client`나 `session`이라는 이름의 Redis 클라이언트나 ORM 세션은 더는 지적하지 않는다.
+
+### Fixed
+
+- 호스트를 코드가 정한 주소에 외부 입력이 경로나 쿼리로만 들어가면 SSRF(IL-506)와 리다이렉트(IL-507)를 확정이 아니라 `확인 필요`로 낸다(Python·JavaScript).
+- `url_for`와 Django `reverse`로 만든 주소로 이동하는 코드를 리다이렉트(IL-507)로 지적하던 문제를 고친다.
+- LDAP(IL-508)이 `search(...)`에 넘긴 키워드 인자를 LDAP 필터로 잘못 읽던 문제를 고친다.
+- 한 조건식에 저장된 역할의 비교와 요청 값의 비교가 따로 있을 때, 요청 값으로 권한을 정한다고 지적하던 문제(IL-512)를 고친다.
+
 ## [1.15.2] - 2026-12-18
 
 ### Changed

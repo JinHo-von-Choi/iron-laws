@@ -10,7 +10,7 @@ from rich.table import Table
 from rich.text import Text
 
 from iron_laws.core.display import display_lines, display_text
-from iron_laws.core.gating import blocks
+from iron_laws.core.gating import advisory_text, finding_blocks
 from iron_laws.core.models import AuditReport, BaselineStatus, Confidence, Severity, Violation
 
 console = Console()
@@ -87,12 +87,12 @@ _SEVERITY_ORDER = {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3}
 def first_steps(report: AuditReport) -> list:
     """먼저 볼 3개: 심각도가 높고 외부 입력 도달이 확정된 것부터. 프로젝트 단계가 있으면 그 단계에서 통과를 막는 지적부터 고르고,
     단계가 없으면 지적이 많을 때(FIRST_STEPS_THRESHOLD 초과)만 보여 준다"""
-    policy = report.metadata.get("stage_policy")
-    if not isinstance(policy, dict) and report.summary.total_violations <= FIRST_STEPS_THRESHOLD:
+    policy = report.metadata.get("stage_policy") or {}
+    if not policy.get("stage") and report.summary.total_violations <= FIRST_STEPS_THRESHOLD:
         return []
     ranked = sorted(report.violations, key=lambda v: (_SEVERITY_ORDER.get(v.severity.value, 9), v.confidence.value != "CONFIRMED", v.file_path.as_posix(), v.line_number))
-    if isinstance(policy, dict):
-        ranked = [v for v in ranked if blocks(v.rule_id, v.severity.value, v.confidence.value, v.layer.value, policy, policy["threshold"], v.tags)]
+    if policy.get("stage"):
+        ranked = [v for v in ranked if finding_blocks(v, policy)]
     return ranked[:3]
 
 
@@ -217,6 +217,9 @@ def _print_scan_notes(report: AuditReport) -> None:
         rate = f"{s.unverified_rule_language_rate:.0%}" if s.unverified_rule_language_rate is not None else "-"
         unknown = f"{s.analysis_unknown_rate:.0%}" if s.analysis_unknown_rate is not None else "-"
         console.print(Text(f"신뢰 지표: 이번 점검에 적용된 (규칙, 언어) {s.evaluated_rule_language_pairs}개 중 미검증 {s.unverified_rule_language_pairs}개({rate}) · 분석 unknown 비율 {unknown}. 미검증 조합의 '지적 없음'은 통과 근거가 아닙니다.", style="dim"))
+    advisory = advisory_text(meta)
+    if advisory:
+        console.print(Text(advisory, style="yellow"))
     for item in s.gate_exceeded:
         console.print(Text(f"신뢰 지표 상한 초과: {item}", style="bold red"))
     scope = meta.get("scope")

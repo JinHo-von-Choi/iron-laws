@@ -521,7 +521,7 @@ def test_replay_command_keeps_windows_spaces_and_apostrophes_in_one_argument():
 
 def test_bundle_replay_detects_different_findings_and_gate_in_an_unchanged_snapshot(tmp_path: Path):
     root = _repo(tmp_path)
-    (root / ".iron-laws.yml").write_text("fail_on: LOW\nenabled_rules: [ARC-201]\nlimits:\n  max_function_lines: 2\n")
+    (root / ".iron-laws.yml").write_text("fail_on: LOW\nblock_review: true\nenabled_rules: [ARC-201]\nlimits:\n  max_function_lines: 2\n")
     (root / "Store.java").write_text("class Store { int get() {\n  int first = 1;\n  int second = 2;\n  return first + second;\n} }\n")
     args = ["review-bundle", str(root), "--format", "json"]
     original = runner.invoke(app, args)
@@ -612,7 +612,7 @@ def test_warm_hook_checks_the_same_file_and_refuses_other_project_paths(tmp_path
                 time.sleep(.02)
             assert endpoint.exists()
             assert _hook(root, "Store.java", 1, endpoint)["hook_exit_code"] == _hook(root, "Store.java", 1)["hook_exit_code"]
-            (root / ".iron-laws.yml").write_text("enabled_rules: [ARC-201]\nlimits:\n  max_function_lines: 2\n")
+            (root / ".iron-laws.yml").write_text("block_review: true\nenabled_rules: [ARC-201]\nlimits:\n  max_function_lines: 2\n")
             (root / "Store.java").write_text("class Store { int get() {\n  int prior = 1;\n  return prior + 2;\n} }\n")
             edited = json.dumps({"cwd": str(root), "tool_input": {"file_path": "Store.java"}})
             cold = subprocess.run([*command, "--fail-on", "LOW"], input=edited, text=True, capture_output=True, check=False)

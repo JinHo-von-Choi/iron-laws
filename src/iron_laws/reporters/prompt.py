@@ -5,7 +5,7 @@
 """
 
 from iron_laws.core.display import UNTRUSTED_NOTE, display_text, md_block
-from iron_laws.core.gating import blocks
+from iron_laws.core.gating import finding_blocks
 from iron_laws.core.models import AuditReport, BaselineStatus, Confidence, Severity, Violation
 
 SEVERITY_ORDER = {Severity.CRITICAL: 0, Severity.HIGH: 1, Severity.MEDIUM: 2, Severity.LOW: 3}
@@ -98,10 +98,10 @@ def generate_fix_prompt(report: AuditReport, limit: int = 40) -> str:
         candidates,
         key=lambda v: (SEVERITY_ORDER[v.severity], str(v.file_path), v.line_number),
     )
-    policy = report.metadata.get("stage_policy")
+    policy = report.metadata.get("stage_policy") or {}
     stage_note = ""
-    if isinstance(policy, dict):  # 단계가 있으면 그 단계에서 통과를 막는 지적을 먼저 둔다
-        blocking = [v for v in ordered if blocks(v.rule_id, v.severity.value, v.confidence.value, v.layer.value, policy, policy["threshold"], v.tags)]
+    if policy.get("stage"):  # 단계가 있으면 그 단계에서 통과를 막는 지적을 먼저 둔다
+        blocking = [v for v in ordered if finding_blocks(v, policy)]
         ordered = blocking + [v for v in ordered if v not in blocking]
         stage_note = (
             f"프로젝트 단계 {policy['stage']}에서 통과를 막는 지적은 {len(blocking)}건입니다. 앞의 {len(blocking)}건부터 고치십시오. "

@@ -110,6 +110,13 @@ iron-laws feedback summary                               # 기록한 검토 결�
 - `--approvals`나 `--baseline`을 쓰면 새 지적과 다시 볼 지적만으로 통과를 정하므로, 등급이 F여도 통과일 수 있습니다.
 - `fix-prompt`는 지시문을 만드는 명령이라 지적이 있어도 종료코드가 0입니다. 배포 관문에는 `check`나 `audit`을 쓰십시오.
 
+## Windows에서 쓸 때
+
+- 보고서는 `-o 파일`로 저장하십시오. Windows PowerShell 5.1은 `>`와 파이프로 받은 출력을 시스템 인코딩으로 다시 읽기 때문에 한글이 깨집니다. 화면에 나온 결과를 그대로 받아야 하면 먼저 `[Console]::OutputEncoding = [Text.Encoding]::UTF8`을 실행합니다.
+- 경로가 260자를 넘는 폴더는 Windows의 긴 경로 지원(`LongPathsEnabled`)을 켜야 점검합니다. 켜지 않으면 점검하지 못한 폴더를 알리고 종료코드 2로 끝냅니다.
+- 검증 기록과 승인 기록의 서명에는 Git for Windows에 들어 있는 `ssh-keygen`을 씁니다. Windows에 기본으로 있는 것은 8KB를 넘는 기록의 서명을 확인할 때 끝나지 않습니다.
+- 시험을 격리해 돌리는 기능은 Linux에서만 지원합니다. Windows와 macOS에서는 `verify-patch`의 정적 검사까지 쓸 수 있습니다.
+
 ## AI 수정본 검증과 승인 기록
 
 AI가 고친 코드를 받아들일 때 무엇을 확인했고 무엇을 확인하지 못했는지 기록으로 남깁니다. 동작과 안전 장치는 [PATCH_VERIFICATION.md](PATCH_VERIFICATION.md)에 있습니다.

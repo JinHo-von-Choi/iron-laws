@@ -12,3 +12,8 @@ def split_lines(text: str) -> list[str]:
     if lines[-1] == "":
         lines.pop()
     return [line[:-1] if line.endswith("\r") else line for line in lines] if "\r" in text else lines
+
+
+def lf_bytes(raw: bytes) -> bytes:
+    """CRLF를 LF로 바꾼 내용. Windows용 git은 받은 파일의 줄바꿈을 바꾸므로, 파일의 해시를 만들거나 커밋된 내용과 비교할 때 쓴다."""
+    return raw.replace(b"\r\n", b"\n")

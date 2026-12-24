@@ -37,6 +37,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from iron_laws.core.config import ConfigError, IronLawsConfig, Policies
 from iron_laws.core.models import AuditReport
+from iron_laws.core.textlines import lf_bytes
 
 FAMILY_RULE = {
     "command": "IL-504", "sql": "IL-501", "path": "IL-502", "code": "IL-503",
@@ -162,7 +163,7 @@ def read_spec(path: Path) -> LoadedSpec:
     for kind in KINDS:
         for entry in getattr(spec, kind):
             _check_entry(kind, entry)
-    return LoadedSpec(spec, hashlib.sha256(raw).hexdigest())
+    return LoadedSpec(spec, hashlib.sha256(lf_bytes(raw)).hexdigest())
 
 
 def _single_entry_spec(entry: SpecEntry, kind: str) -> CustomSpec:

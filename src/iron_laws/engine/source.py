@@ -105,6 +105,9 @@ class SourceFile:
     batch_state: BatchSourceState | None = field(init=False, default=None, repr=False)
 
     def __post_init__(self) -> None:
+        # Windows용 git은 받은 파일의 줄바꿈을 CRLF로 바꾼다. 같은 커밋의 판정과 지문이 운영체제에 따라 달라지지 않게 LF로 맞춘다
+        if "\r\n" in self.text:
+            self.text = self.text.replace("\r\n", "\n")
         self.lang = detect_language(self.path)
         self.kind = detect_kind(self.path)
 

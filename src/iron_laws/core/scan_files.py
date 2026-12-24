@@ -26,6 +26,7 @@ from iron_laws.engine.project import matches_gitignore
 from iron_laws.engine.source import MAX_REGEX_LINE, BatchSourceState, SourceFile
 
 BINARY_PROBE_BYTES = 8000
+WINDOWS_PATH_LIMIT = 240  # 긴 경로 지원을 켜지 않은 Windows에서 폴더를 열 때 실패하기 시작하는 길이(260자)보다 조금 짧게 잡는다
 _OTHER_CONTROL_BYTES = re.compile(rb"[\x01-\x08\x0e-\x1a\x1c-\x1f]")
 DEFAULT_EXCLUDE_SET = frozenset(DEFAULT_EXCLUDES)
 # 사람이 쓴 코드를 압축해 배포하는 일이 흔한 확장자. 이 밖의 원본 코드는 줄이 길어도 전체를 점검한다
@@ -178,11 +179,23 @@ class ScanFileReader:
     def _is_included(self, path: Path) -> bool:
         if path.suffix.lower() in self.config.include_extensions:
             return True
-        return any(fnmatch.fnmatch(path.name, pat) for pat in SPECIAL_FILE_PATTERNS)
+        return any(fnmatch.fnmatchcase(path.name.lower(), pat.lower()) for pat in SPECIAL_FILE_PATTERNS)
 
     def discover_files(self) -> Generator[Path]:
         for path, _ in self._discover_paths():
             yield path
+
+    def _report_unread_folder(self, error: OSError) -> None:
+        """열지 못한 폴더에는 어떤 코드가 있는지 알 수 없으므로 점검 공백으로 남긴다. .gitignore에 걸리는 폴더(DB 자료 폴더 등)는 알리기만 한다."""
+        rel = self._relative(Path(error.filename)).as_posix()
+        reason = error.strerror or str(error)
+        self._skipped.append({"path": rel, "reason": f"폴더 읽기 실패: {reason}", "basis": "error"})
+        ignored = matches_gitignore(self._load_gitignore(), rel)
+        hint = " Windows에서 경로가 260자를 넘으면 긴 경로 지원(LongPathsEnabled)을 켜야 합니다." if os.name == "nt" and len(str(error.filename)) >= WINDOWS_PATH_LIMIT else ""
+        self._diagnostics.append(Diagnostic(
+            kind="read", severity="warning" if ignored else "error", file_path=rel,
+            message=f"폴더를 열지 못해 안의 파일을 점검하지 못했습니다: {reason}.{hint} 점검할 폴더가 아니면 .iron-laws.yml의 excludes에 경로를 넣으십시오",
+        ))
 
     def _discover_paths(self) -> Generator[tuple[Path, Path]]:
         if self._root_is_file:
@@ -190,7 +203,7 @@ class ScanFileReader:
             return
 
         patterns = tuple(self.config.excludes)
-        for dirpath, dirnames, filenames in os.walk(self.root_path):
+        for dirpath, dirnames, filenames in os.walk(self.root_path, onerror=self._report_unread_folder):
             current_dir = Path(dirpath)
             relative_dir = current_dir.relative_to(self.root_path)
 

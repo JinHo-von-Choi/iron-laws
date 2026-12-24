@@ -283,6 +283,24 @@ def test_trusted_ref_policy_copies_do_not_split_the_rule_cache(tmp_path: Path, m
 
 
 @needs_git
+def test_trusted_ref_does_not_report_a_policy_that_only_changed_line_endings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    from iron_laws.core.custom_spec import read_spec
+    from iron_laws.core.trusted_ref import prepare
+
+    root = _write(tmp_path / "repo", {"spec.yml": "version: 1\n", ".gitignore": "out/\n", "a.py": "x = 1\n"})
+    before = read_spec(root / "spec.yml").digest
+    _git(root, "init", "-q", "-b", "main")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-qm", "base")
+    for name in ("spec.yml", ".gitignore"):  # autocrlf를 켠 Windows 작업 폴더와 같은 상태
+        (root / name).write_bytes((root / name).read_text(encoding="utf-8").replace("\n", "\r\n").encode())
+    monkeypatch.chdir(root)
+    trusted = prepare(root, "main", set())
+    trusted.policy_file(root / "spec.yml", "사용자 명세")
+    assert trusted.notes == [] and read_spec(root / "spec.yml").digest == before
+
+
+@needs_git
 def test_branch_eol_data_symlinked_outside_is_not_applied(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     from iron_laws.core.trusted_ref import prepare
 

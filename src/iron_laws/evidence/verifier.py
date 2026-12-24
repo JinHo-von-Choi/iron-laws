@@ -521,7 +521,9 @@ def _check_checkout(c: _Collector, ledger: dict[str, Any], execution: dict[str, 
         loaded.append((f["path"], text))
     if not c.check(not missing, "snapshot.files_missing", f"보고서가 점검했다고 한 파일이 이 checkout에 없다: {', '.join(missing[:3])}"):  # iron-laws: ignore[IL-307] 누락 파일은 c.check가 결과에 기록한 뒤 지문 비교를 멈춘다
         return
-    c.check(code_digest_of(loaded) == execution.get("code_digest"), "snapshot.code_mismatch", "이 checkout의 코드가 보고서가 점검한 코드와 다르다(다른 코드의 근거)")
+    # 보고서는 줄바꿈을 LF로 맞춘 본문으로 지문을 만든다. 그 전에 만든 보고서는 파일에 있는 줄바꿈 그대로의 지문을 담고 있다
+    digests = {code_digest_of([(path, text.replace("\r\n", "\n")) for path, text in loaded]), code_digest_of(loaded)}
+    c.check(execution.get("code_digest") in digests, "snapshot.code_mismatch", "이 checkout의 코드가 보고서가 점검한 코드와 다르다(다른 코드의 근거)")
 
 
 # ---------------------------------------------------------------------------

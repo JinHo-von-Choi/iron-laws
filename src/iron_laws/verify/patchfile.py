@@ -8,10 +8,13 @@ git 훅이나 설치 스크립트는 실행하지 않는다. (git apply는 훅�
 
 import hashlib
 import re
+import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from iron_laws.core.config import ConfigError
 from iron_laws.core.git_safe import run_git
+from iron_laws.core.textlines import lf_bytes
 
 MAX_PATCH_BYTES = 2_000_000
 DIFF_HEADER_RE = re.compile(r"^(?:---|\+\+\+) (?P<path>.+?)(?:\t.*)?$")
@@ -192,10 +195,32 @@ def apply_env(workdir: Path) -> dict[str, str]:
     }
 
 
+def _match_line_endings(patch_path: Path, workdir: Path) -> bool:
+    """patch는 LF인데 대상 파일은 CRLF이면 사본의 대상 파일을 LF로 바꾼다. 바꾼 파일이 있으면 True.
+    autocrlf를 켠 저장소(Windows용 git의 기본값)에서 git diff로 만든 patch가 그렇다."""
+    if b"\r\n" in patch_path.read_bytes():
+        return False
+    changed = False
+    for name in inspect_patch(patch_path).files:
+        target = workdir / name
+        if target.is_symlink() or not target.is_file():
+            continue
+        raw = target.read_bytes()
+        if b"\r\n" in raw:
+            target.write_bytes(lf_bytes(raw))
+            changed = True
+    return changed
+
+
 def apply_patch(patch_path: Path, workdir: Path) -> tuple[bool, str]:
     """workdir 안에서 patch를 적용한다. 저장소가 아닌 임시 폴더이므로 git 훅·설정이 끼어들지 않는다."""
+    if shutil.which("git") is None:  # patch가 틀린 것이 아니므로 검증 실패로 판정하지 않는다
+        raise ConfigError("patch를 적용할 git을 찾지 못했습니다. git을 설치하고 다시 실행하십시오")
     env = apply_env(workdir)
-    checked = run_git(["apply", "--check", "--whitespace=nowarn", str(patch_path.resolve())], workdir, text=True, env=env, timeout=60)
+    check = ["apply", "--check", "--whitespace=nowarn", str(patch_path.resolve())]
+    checked = run_git(check, workdir, text=True, env=env, timeout=60)
+    if checked.returncode != 0 and _match_line_endings(patch_path, workdir):
+        checked = run_git(check, workdir, text=True, env=env, timeout=60)
     if checked.returncode != 0:
         return False, (checked.stderr or checked.stdout).strip()[:500]
     applied = run_git(["apply", "--whitespace=nowarn", str(patch_path.resolve())], workdir, text=True, env=env, timeout=60)

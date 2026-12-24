@@ -359,11 +359,15 @@ class DevOpsConfigRule(AiRule):
         last_from = from_lines[-1]
         if not any(re.match(r"\s*USER\s+(?!root\b|0\b)\S+", text_line, re.IGNORECASE) for text_line in lines[last_from - 1 :]):
             found.append(self.at_line(src, last_from, "컨테이너가 USER 지정 없이 root 권한으로 실행됩니다. 일반 사용자로 실행하십시오.", confidence=Confidence.REVIEW))
+        stages: set[str] = set()  # 앞에서 AS로 이름 붙인 빌드 단계. FROM에 다시 나오면 외부 이미지가 아니다
         for idx, line in enumerate(lines, start=1):
-            m = re.match(r"\s*FROM\s+(?:--platform=\S+\s+)?(?P<img>\S+)", line, re.IGNORECASE)
+            m = re.match(r"\s*FROM\s+(?:--platform=\S+\s+)?(?P<img>\S+)(?:\s+AS\s+(?P<stage>\S+))?", line, re.IGNORECASE)
             if m:
                 img = m.group("img")
-                if img.lower() != "scratch" and not img.startswith("$") and (img.endswith(":latest") or (":" not in img and "@" not in img)) and " as " not in img.lower():
+                external = img.lower() not in stages and img.lower() != "scratch" and not img.startswith("$")
+                if m.group("stage"):
+                    stages.add(m.group("stage").lower())
+                if external and (img.endswith(":latest") or (":" not in img and "@" not in img)):
                     found.append(self.at_line(src, idx, f"기본 이미지 {img}의 버전이 고정되지 않았습니다 (latest). 태그나 다이제스트로 고정하십시오.", severity=Severity.LOW, confidence=Confidence.REVIEW))
             if re.match(r"\s*ADD\s+https?://", line, re.IGNORECASE):
                 found.append(self.at_line(src, idx, "ADD로 원격 URL을 받습니다. 무결성 검증 없이 외부 파일이 이미지에 들어갑니다.", severity=Severity.LOW, confidence=Confidence.REVIEW))

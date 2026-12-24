@@ -337,9 +337,11 @@ def test_fetch_eol_data_writes_loadable_folder(tmp_path: Path):
     from iron_laws.deps.eol import EOL_PRODUCTS, fetch_eol_data, judge, load_eol_data
 
     def opener(url: str, timeout: float) -> bytes:
-        return b'[{"cycle": "7", "eol": "2024-06-30"}]' if url.endswith("/centos.json") else b"[]"
+        return b'[{"cycle": "7",\n  "eol": "2024-06-30"}]' if url.endswith("/centos.json") else b"[]"
 
     fetch_eol_data(tmp_path / "eol", "2026-11-23T00:00:00Z", opener=opener)
+    centos = tmp_path / "eol" / "centos.json"
+    centos.write_bytes(centos.read_bytes().replace(b"\n", b"\r\n"))  # 자료를 저장소에 넣어 두면 Windows용 git이 CRLF로 바꾼다
     data = load_eol_data(tmp_path / "eol")
     assert set(data.products) == set(EOL_PRODUCTS)
     assert judge(data, "centos", "7").eol == "2024-06-30"

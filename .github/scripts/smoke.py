@@ -4,6 +4,8 @@
 """
 
 import json
+import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -17,8 +19,8 @@ for _stream in (sys.stdout, sys.stderr):
     _stream.reconfigure(encoding="utf-8", errors="replace")  # 이 스크립트의 한글 출력이 cp1252에서 죽지 않게 한다
 
 
-def run(*args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run([sys.executable, "-m", "iron_laws.cli", *args], capture_output=True, text=True, encoding="utf-8")
+def run(*args: str, cwd: Path | None = None, stdin: str | None = None) -> subprocess.CompletedProcess[str]:
+    return subprocess.run([sys.executable, "-m", "iron_laws.cli", *args], capture_output=True, text=True, encoding="utf-8", cwd=cwd, input=stdin)
 
 
 def expect(condition: bool, message: str, result: subprocess.CompletedProcess[str] | None = None) -> None:
@@ -109,6 +111,38 @@ with tempfile.TemporaryDirectory() as tmp:
     (project / "app.py").write_text(vulnerable + "\ndef api():\n    return run_tool()\n", encoding="utf-8", newline="\n")
     expect(run("approvals", "status", str(project), "--store", str(store)).returncode == 1, "새 호출자가 생기면 승인을 다시 검토")
     expect(run("review-bundle", str(project), "--approvals", str(store)).returncode == 1, "승인 전제가 바뀌면 검토 묶음이 필수 행동을 낸다")
+
+# ---- 운영체제에 따라 달라지기 쉬운 것: 훅 입력의 인코딩, CRLF로 받은 저장소, 점검 대상에 든 실행 파일 ----
+with tempfile.TemporaryDirectory() as tmp:
+    project = Path(tmp) / "한글 프로젝트"
+    project.mkdir()
+
+    def git(*args: str) -> str:
+        command = ["git", "-c", "user.name=smoke", "-c", "user.email=smoke@example.com", "-c", "core.autocrlf=true", *args]
+        return subprocess.run(command, cwd=project, capture_output=True, text=True, encoding="utf-8", check=True).stdout
+
+    app = project / "한글 파일.py"
+    before = 'import os\nfrom flask import request\n\n\ndef run_tool():\n    os.system("ls " + request.args["d"])\n'
+    app.write_bytes(before.replace("\n", "\r\n").encode())
+    event = {"hook_event_name": "PostToolUse", "session_id": "smoke", "cwd": str(project), "tool_name": "Write", "tool_input": {"file_path": str(app)}}
+    hooked = run("hook", "claude-code", cwd=project, stdin=json.dumps(event, ensure_ascii=False))
+    expect(hooked.returncode == 2 and "IL-504" in hooked.stderr, "편집 훅이 한글 경로의 파일을 점검함", hooked)
+
+    git("init", "-q", "-b", "main")
+    git("add", "-A")
+    git("commit", "-qm", "base")
+    app.write_bytes(app.read_bytes().replace(b'os.system("ls " + request.args["d"])', b'os.listdir("/srv/files")'))
+    lf_patch = Path(tmp) / "fix.diff"
+    lf_patch.write_text(git("diff"), encoding="utf-8", newline="\n")
+    git("checkout", "-q", "--", ".")
+    verified = run("verify-patch", str(project), "--patch", str(lf_patch), "--finding", "IL-504@한글 파일.py:6", "--runner", "none", "--no-require-tests")
+    expect(b"\r\n" in app.read_bytes() and verified.returncode == 0, "CRLF로 받은 저장소에 git diff로 만든 패치를 적용함", verified)
+
+    app.write_bytes(app.read_bytes() + b"\r\n\r\ndef other():\r\n    return 1\r\n")
+    if os.name == "nt":  # Windows는 이름만 준 명령을 현재 폴더에서도 찾는다. 이 프로그램이 git 대신 실행되면 바뀐 파일을 알 수 없어 종료코드 2가 된다
+        shutil.copy(Path(os.environ["SYSTEMROOT"]) / "System32" / "whoami.exe", project / "git.exe")
+    changed = run("check", ".", "--changed-since", "HEAD", cwd=project)
+    expect(changed.returncode == 1, "점검 대상 폴더에 든 git.exe를 실행하지 않음", changed)
 
 # ---- 파일럿 기록과 계측: 경로·코드를 담지 않는 로컬 파일 ----
 with tempfile.TemporaryDirectory() as tmp:

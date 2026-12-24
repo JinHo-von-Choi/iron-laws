@@ -15,6 +15,7 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from iron_laws.core.config import ConfigError
+from iron_laws.core.textlines import lf_bytes
 
 CONTRACT_SCHEMA_VERSION = 1
 FAMILIES = ("command", "path", "sql")  # 첫 범위: Python 명령 실행·경로 접근·SQL 조립
@@ -88,7 +89,7 @@ def load_contract(path: Path) -> tuple[Contract, str]:
     except ValidationError as e:
         raise ConfigError(f"계약 파일 검증 실패: {path}\n{e}") from e
     contract.validate_semantics()
-    return contract, hashlib.sha256(raw).hexdigest()[:16]
+    return contract, hashlib.sha256(lf_bytes(raw)).hexdigest()[:16]
 
 
 def contract_digest(contract: Contract) -> str:

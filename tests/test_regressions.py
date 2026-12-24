@@ -4,6 +4,7 @@
 작성일: 2026-10-04
 """
 
+import os
 from pathlib import Path
 
 import pytest
@@ -108,6 +109,55 @@ def test_regression(tmp_path: Path, case_id: str, rule_id: str, files: dict[str,
     actual = {path: lines_of(violations, rule_id, path) for path in files}
     actual = {p: ls for p, ls in actual.items() if ls}
     assert actual == expected, f"{case_id}: 기대 {expected}, 실제 {actual}"
+
+
+def test_line_endings_do_not_change_findings(tmp_path: Path):
+    """Windows용 git은 받은 파일의 줄바꿈을 CRLF로 바꾼다. 같은 커밋의 등급과 기준선 지문이 운영체제에 따라 달라지면 안 된다"""
+    workflow = 'jobs:\n  test:\n    services:\n      db:\n        image: postgres:17\n        env:\n          POSTGRES_PASSWORD: postgres\n'
+    found = []
+    for name, text in (("lf", workflow), ("crlf", workflow.replace("\n", "\r\n"))):
+        target = tmp_path / name / ".github" / "workflows" / "ci.yml"
+        target.parent.mkdir(parents=True)
+        target.write_bytes(text.encode())
+        found.append([(v.rule_id, v.line_number, v.confidence, v.fingerprint) for v in AuditScanner(tmp_path / name).scan().violations])
+    assert found[0] == found[1] and "IL-101" in {rule for rule, *_ in found[0]}
+
+
+@pytest.mark.skipif(os.name == "nt" or os.geteuid() == 0, reason="권한으로 폴더 읽기를 막을 수 있는 환경에서만 확인한다")
+def test_unreadable_folder_is_not_a_complete_scan(tmp_path: Path):
+    closed = tmp_path / "closed"
+    closed.mkdir()
+    (tmp_path / "a.py").write_text("x = 1\n", encoding="utf-8")
+    closed.chmod(0)
+    try:
+        report = AuditScanner(tmp_path).scan()
+    finally:
+        closed.chmod(0o755)
+    assert report.summary.scan_status == "incomplete" and any(d.file_path == "closed" for d in report.diagnostics)
+
+
+def test_lf_patch_applies_to_a_crlf_checkout(tmp_path: Path):
+    from iron_laws.verify.patchfile import apply_patch
+
+    patch = tmp_path / "fix.diff"
+    patch.write_bytes(b"--- a/a.py\n+++ b/a.py\n@@ -1,2 +1,2 @@\n x = 1\n-y = 2\n+y = 3\n")
+    for name, content, applied in (("same", b"x = 1\r\ny = 2\r\n", True), ("other", b"x = 1\r\ny = 9\r\n", False)):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "a.py").write_bytes(content)
+        assert apply_patch(patch, tmp_path / name)[0] is applied
+    assert (tmp_path / "same" / "a.py").read_bytes() == b"x = 1\ny = 3\n"
+
+
+def test_llm_command_keeps_windows_paths():
+    from iron_laws.core.llm_command import split_command
+
+    assert split_command(r'"C:\Program Files\claude.exe" -p', windows=True) == [r"C:\Program Files\claude.exe", "-p"]
+    assert split_command(r"C:\tools\claude.exe -p", windows=True) == [r"C:\tools\claude.exe", "-p"]
+
+
+def test_lowercase_dockerfile_is_scanned(tmp_path: Path):
+    (tmp_path / "dockerfile").write_text("FROM ubuntu:latest AS Base\nFROM base AS app\nFROM node\nUSER app\n", encoding="utf-8")
+    assert lines_of(AuditScanner(tmp_path).scan().violations, "AI-110") == [1, 3]  # 2번 줄의 base는 앞에서 이름 붙인 빌드 단계다
 
 
 def test_suppression_requires_reason(tmp_path: Path):

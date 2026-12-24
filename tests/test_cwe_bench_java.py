@@ -248,6 +248,7 @@ def test_cwe_java_unnamed_package_type_shadows_java_lang(tmp_path: Path):
     assert bench.method_ranges(tmp_path, [label]) == {}
 
 
+@pytest.mark.skipif(not bench._jdk_modules(), reason="타입 이름을 찾을 JDK(jmods)가 없습니다. JAVA_HOME을 지정하십시오")
 def test_cwe_java_resolves_a_single_wildcard_import(tmp_path: Path):
     source = tmp_path / "Sample.java"
     method = "class Sample { void run(List<String> values, String label) {} }\n"

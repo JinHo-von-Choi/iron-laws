@@ -47,7 +47,7 @@ class FileCoverage:
 
 def _run(command: list[str], cwd: Path) -> str:
     try:
-        done = subprocess.run(command, cwd=cwd, capture_output=True, text=True, timeout=COMMAND_TIMEOUT)
+        done = subprocess.run(command, cwd=cwd, capture_output=True, encoding="utf-8", errors="surrogateescape", timeout=COMMAND_TIMEOUT)
     except (OSError, subprocess.SubprocessError) as e:
         raise ConfigError(f"파일 목록 명령을 실행하지 못했습니다({command[0]}): {e}") from e
     if done.returncode != 0:

@@ -17,6 +17,8 @@ from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 
+from iron_laws.core.textlines import lf_bytes
+
 EOL_SOURCE = "https://endoflife.date/api"  # iron-laws: ignore[AI-101] 지원 종료 자료의 공개 출처 하나뿐이며 index fetch --eol만 쓴다
 # 오철칙이 판정하는 제품. index fetch --eol이 받는 목록이기도 하다
 EOL_PRODUCTS = (
@@ -75,7 +77,7 @@ def load_eol_data(path: str | Path) -> EolData:
             raise EolDataError(f"{file.name}을(를) 읽지 못했습니다: {e}") from e
         if not isinstance(cycles, list) or not all(isinstance(c, dict) and "cycle" in c for c in cycles):
             raise EolDataError(f"{file.name}의 형식이 제품 주기 목록이 아닙니다")
-        digest.update(name.encode() + b"\0" + raw)
+        digest.update(name.encode() + b"\0" + lf_bytes(raw))
         products[name] = cycles
     if not products:
         raise EolDataError("지원 종료 자료에 제품이 없습니다")
@@ -161,7 +163,7 @@ def fetch_eol_data(out: Path, fetched_at: str, timeout: float = 60, opener: Open
     digest = hashlib.sha256()
     for product in sorted(payloads):
         (out / f"{product}.json").write_bytes(payloads[product])
-        digest.update(product.encode() + b"\0" + payloads[product])
+        digest.update(product.encode() + b"\0" + lf_bytes(payloads[product]))
     manifest = {"source": EOL_SOURCE, "fetched_at": fetched_at, "products": sorted(payloads), "sha256": digest.hexdigest()}
     (out / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
     return manifest

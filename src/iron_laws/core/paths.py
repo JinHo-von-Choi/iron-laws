@@ -5,7 +5,6 @@
 """
 
 import fnmatch
-import os
 import re
 from pathlib import Path
 
@@ -22,7 +21,8 @@ TEST_FILE_PATTERNS = (
     "*.test.*",
     "*.spec.*",
 )
-_TEST_FILENAMES = re.compile("|".join(fnmatch.translate(os.path.normcase(pattern)) for pattern in TEST_FILE_PATTERNS))
+# 대소문자를 구분한다. Windows에서 구분하지 않으면 `Latest.java`가 `*Test.java`에 맞아 시험 파일이 된다
+_TEST_FILENAMES = re.compile("|".join(fnmatch.translate(pattern) for pattern in TEST_FILE_PATTERNS))
 
 
 # C# 해결책(solution)에서 시험만 모은 프로젝트 폴더(App.Core.Test, App.IntegrationTests, App.Test.Common)
@@ -46,7 +46,7 @@ def resolve_within(root: Path, path: Path | str) -> Path:
 def is_test_path(rel_path: Path) -> bool:
     if any(part in TEST_DIR_NAMES or _TEST_PROJECT_RE.search(part) for part in rel_path.parts[:-1]):
         return True
-    return _TEST_FILENAMES.match(os.path.normcase(rel_path.name)) is not None
+    return _TEST_FILENAMES.match(rel_path.name) is not None
 
 
 # 개발·시험·예시 환경에서만 쓰는 파일임을 이름으로 밝힌 경로(application-dev.properties, .devcontainer/, scripts/test-environments/)

@@ -601,6 +601,13 @@
   ],
   [
    "AI-110",
+   "docker/dockerfile",
+   105,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "AI-110",
    "extra/docker-latest-warning/Dockerfile.latest-warning",
    4,
    "MEDIUM",

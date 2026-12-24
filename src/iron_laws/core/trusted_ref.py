@@ -24,6 +24,7 @@ from iron_laws.core.config import CONFIG_NAMES, ConfigError
 from iron_laws.core.git_safe import run_git
 from iron_laws.core.policy_diff import config_changes, directive_key
 from iron_laws.core.suppress import parse_suppressions
+from iron_laws.core.textlines import lf_bytes
 from iron_laws.engine.source import SourceFile
 
 SUPPRESS_MARKER = "iron-laws:"
@@ -79,7 +80,7 @@ class TrustedRef:
             if current is not None:
                 self.notes.append(f"{label} {rel}이(가) 기준 ref에 없어 적용하지 않았습니다")
             return None
-        if current is not None and current != data:
+        if current is not None and lf_bytes(current) != lf_bytes(data):
             self.notes.append(f"{label} {rel}이(가) 기준 ref와 달라 기준 ref의 내용을 적용했습니다")
         target = self.work / rel
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -112,7 +113,7 @@ class TrustedRef:
             target = self.work / name
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(data)
-            if not differs and self._worktree_bytes(name) != data:
+            if not differs and ((seen := self._worktree_bytes(name)) is None or lf_bytes(seen) != lf_bytes(data)):
                 differs = True
         if differs:
             self.notes.append(f"{label} {rel}이(가) 기준 ref와 달라 기준 ref의 내용을 적용했습니다")
@@ -188,7 +189,7 @@ class TrustedRef:
         rel = (self.scan_root / ".gitignore").resolve().relative_to(self.top).as_posix()
         data = self._show(rel)
         current = (self.scan_root / ".gitignore").read_bytes() if (self.scan_root / ".gitignore").is_file() else None
-        if current is not None and current != (data or b""):
+        if current is not None and lf_bytes(current) != lf_bytes(data or b""):
             self.notes.append(".gitignore가 기준 ref와 달라 기준 ref의 내용을 적용했습니다")
         self.gitignore_lines = data.decode("utf-8", errors="ignore").splitlines() if data else []
 

@@ -39,17 +39,17 @@ Java, JavaScript, Python, C#, Go, Rust, PHP, C/C++ 오픈소스 프로젝트 수
 
 | 프로젝트 | 확정 CRITICAL | 확정 HIGH | 그 밖의 확정 | `확인 필요` | 공개 API 모드에서 늘어나는 `확인 필요` |
 |---|---:|---:|---:|---:|---:|
-| juice-shop | 38 | 8 | 3 | 309 | 9 |
+| juice-shop | 38 | 8 | 3 | 308 | 9 |
 | NodeGoat | 6 | 1 | 4 | 9 | 0 |
 | WebGoat | 35 | 23 | 5 | 120 | 20 |
 | spring-petclinic | 1 | 0 | 0 | 10 | 0 |
 | djangoproject | 1 | 1 | 3 | 102 | 21 |
-| uptime-kuma | 1 | 4 | 13 | 152 | 3 |
+| uptime-kuma | 1 | 4 | 13 | 153 | 3 |
 | umami | 2 | 0 | 0 | 56 | 0 |
-| zipkin | 0 | 0 | 8 | 18 | 1 |
+| zipkin | 0 | 0 | 8 | 17 | 1 |
 | gotify | 1 | 1 | 0 | 6 | 1 |
 | koel | 2 | 2 | 5 | 56 | 0 |
-| BaGet | 0 | 0 | 3 | 16 | 0 |
+| BaGet | 0 | 0 | 3 | 15 | 0 |
 | miniserve | 0 | 0 | 0 | 9 | 0 |
 
 - WebGoat에는 인증·감사 규칙(AI-123·124·128, IL-532)의 지적이 22건 있고, 모두 규칙의 정의에 맞는다. WebGoat는 실습용 앱이라, 맞는 지적이라도 고칠 대상이라는 뜻은 아니다.

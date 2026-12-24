@@ -51,7 +51,11 @@ def scan_tree(root: Path) -> Snapshot:
     """root의 파일 목록과 내용 해시를 만든다. 복사는 하지 않는다."""
     snap = Snapshot(root=root)
     root = root.resolve()
-    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+
+    def unread(error: OSError) -> None:
+        snap.risks.append(f"{Path(error.filename).relative_to(root).as_posix()}: 폴더를 읽을 수 없다 ({error.strerror or error})")
+
+    for dirpath, dirnames, filenames in os.walk(root, onerror=unread, followlinks=False):
         dirnames[:] = sorted(d for d in dirnames if d not in SNAPSHOT_EXCLUDE_DIRS)
         for name in sorted(filenames):
             path = Path(dirpath) / name

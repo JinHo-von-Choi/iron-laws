@@ -91,5 +91,6 @@ def run_git(
 ) -> subprocess.CompletedProcess:
     """cwd에서 git을 실행한다. env는 현재 환경에 덧붙인다(호출자가 준 격리 값을 유지한다)."""
     return subprocess.run(  # noqa: S603, S607
-        git_command(args, cwd, env), cwd=cwd, capture_output=True, text=text, timeout=timeout, env=_base_env(env), check=check,
+        git_command(args, cwd, env), cwd=cwd, capture_output=True, timeout=timeout, env=_base_env(env), check=check,
+        encoding="utf-8" if text else None, errors="surrogateescape" if text else None,  # git은 경로를 UTF-8로 낸다. Windows의 기본 인코딩으로 읽으면 한글 경로가 깨진다
     )

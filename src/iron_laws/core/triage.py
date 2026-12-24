@@ -13,11 +13,11 @@
 
 import json
 import re
-import shlex
 import subprocess
 from pathlib import Path
 
 from iron_laws.core.display import UNTRUSTED_NOTE, display_text, md_block
+from iron_laws.core.llm_command import run_llm, split_command
 from iron_laws.core.masking import mask_code_secrets, mask_secrets
 from iron_laws.core.models import AuditReport, Confidence, Violation
 from iron_laws.core.redaction import collect_named_secrets, redact_text
@@ -295,11 +295,11 @@ def apply_triage(report: AuditReport, root: Path, command: str, secrets: set[str
     if not picks:
         return 0
     try:
-        done = subprocess.run(shlex.split(command), input=prompt, capture_output=True, text=True, timeout=timeout)
+        answer = run_llm(command, prompt, timeout)
     except (OSError, subprocess.SubprocessError) as e:
         raise TriageError(f"검토 의견 명령을 실행하지 못했습니다: {e}") from e
-    opinions = parse_opinions(done.stdout, len(picks))
-    model = shlex.split(command)[0].rsplit("/", 1)[-1] if command.strip() else ""
+    opinions = parse_opinions(answer, len(picks))
+    model = Path(split_command(command)[0]).name
     base = root if root.is_dir() else root.parent
     for index, opinion in opinions.items():
         violation = picks[index]

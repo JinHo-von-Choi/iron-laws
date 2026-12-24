@@ -126,13 +126,6 @@
   [
    "AI-110",
    "docker/Dockerfile",
-   77,
-   "LOW",
-   "REVIEW"
-  ],
-  [
-   "AI-110",
-   "docker/Dockerfile",
    84,
    "MEDIUM",
    "REVIEW"

@@ -575,6 +575,9 @@ def test_cli_verify_with_checkout_and_receipt(tmp_path: Path):
     other = tmp_path / "other"
     shutil.copytree(project, other)
     assert cli.invoke(app, ["evidence", "verify", str(report_file), "--checkout", str(other)]).exit_code == 0
+    for file in other.rglob("*.py"):  # 같은 커밋을 Windows에서 받은 작업 폴더
+        file.write_bytes(file.read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
+    assert cli.invoke(app, ["evidence", "verify", str(report_file), "--checkout", str(other)]).exit_code == 0
     (other / "a.py").write_text("x = 1\n")
     assert cli.invoke(app, ["evidence", "verify", str(report_file), "--checkout", str(other)]).exit_code == 1
 

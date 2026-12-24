@@ -60,7 +60,7 @@
 상태 계산 순서: 차단 사유가 하나라도 있으면 `unmet`(비적용·충족보다 먼저), 정책 변경이 있으면 `policy_change_review`, 차단 사유가 없고 분석한 파일이 없을 때만 `not_applicable`, 그 밖에는 `met`.
 
 ### `execution`(1.3)
-`run_id`, `tool_version`, `ruleset_hash`, `config_hash`, `contract_digest`, `code_digest`, `scan_status`, `files_scanned`, `files_skipped`, `error_diagnostics`, `cross_file_limit_hits`, `reference_data`(1.9). 이 보고서를 만든 점검 실행의 식별과 범위이며, 지적·장부·승인이 같은 실행의 근거인지 확인하는 기준이다. `code_digest`는 `(경로, 본문의 sha256)`을 경로순으로 sha256한 앞 16자다.
+`run_id`, `tool_version`, `ruleset_hash`, `config_hash`, `contract_digest`, `code_digest`, `scan_status`, `files_scanned`, `files_skipped`, `error_diagnostics`, `cross_file_limit_hits`, `reference_data`(1.9). 이 보고서를 만든 점검 실행의 식별과 범위이며, 지적·장부·승인이 같은 실행의 근거인지 확인하는 기준이다. `code_digest`는 본문의 CRLF를 LF로 바꾼 뒤 `(경로, 본문의 sha256)`을 경로순으로 sha256한 앞 16자다.
 
 `cost`(1.7)는 이 점검에 쓴 비용이다. `wall_seconds`(벽시계 초), `cpu_seconds`(이 프로세스와 작업 프로세스가 함께 쓴 CPU 초), `peak_rss_mb`(최대 메모리), `files_per_second`(초당 점검 파일 수), `workers`(작업 프로세스 수), `phase_seconds`(단계별 초: `file_rules`·`project_rules`·`ledger`. 병렬로 처리하면 `file_rules`와 `project_rules`의 시간이 겹친다), `budget_seconds`(설정한 시간 상한), `budget_exceeded`(상한 초과 여부), `counters`(1.9, `mapper_statements`·`mapper_unresolved_calls` 같은 분석 규모)다. 실행마다 달라지므로 같은 코드의 두 보고서를 비교할 때 제외된다. `budget_exceeded`가 참이면 `scan_status`는 `incomplete`이고 종료코드는 2다.
 

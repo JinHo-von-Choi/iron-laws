@@ -404,11 +404,11 @@ def spec_draft_command(
     --llm-cmd는 외부 호출 후보가 있는 계열마다 따로 묻습니다. 제안은 LLM이 낸 예제로 바로 판정해, 어긋나면 rejected로 빼고
     지적을 낮추는 항목(정제·검사 함수, 정규화 요약)은 예제가 맞아도 사람 확인을 남깁니다.
     """
-    import shlex
     import subprocess
 
     import yaml
 
+    from iron_laws.core.llm_command import run_llm
     from iron_laws.core.scanner import AuditScanner
     from iron_laws.core.spec_draft import build_draft, check_llm_entries, llm_prompt, merge_llm
 
@@ -421,11 +421,11 @@ def spec_draft_command(
         added = 0
         for family in families:
             try:
-                done = subprocess.run(shlex.split(llm_cmd), input=llm_prompt(draft, sources, lessons=lessons, family=family), capture_output=True, text=True, timeout=600)
+                answer = run_llm(llm_cmd, llm_prompt(draft, sources, lessons=lessons, family=family))
             except (OSError, subprocess.SubprocessError) as e:
                 err.print(f"[bold red]LLM 명령을 실행하지 못했습니다: {escape(str(e))}[/bold red]")
                 raise typer.Exit(2) from e
-            added += merge_llm(draft, done.stdout)
+            added += merge_llm(draft, answer)
         checked = check_llm_entries(draft)
         err.print(
             f"[dim]LLM 제안 {added}건: 예제 통과 {checked['passed']}, 지적을 낮추는 항목이라 사람 확인 필요 {checked['needs_review']}, "

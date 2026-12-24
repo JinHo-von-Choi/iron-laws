@@ -132,6 +132,7 @@ Python, JavaScript/TypeScript, Java, C#, Go, PHP는 입력이 어디서 어디�
 | [정확도](docs/ACCURACY.md) | 측정 방법과 결과 |
 | [지원 현황](docs/SUPPORT_MATRIX.md) | 규칙×언어별 구현·시험 현황 |
 | [오탐·미탐 제보](docs/COUNTEREXAMPLES.md) | 제보 처리 절차 |
+| [보안 정책](SECURITY.md) | 오철칙 자체의 취약점을 비공개로 알리는 방법 |
 | [변경 이력](CHANGELOG.md) | 버전별 변경 |
 | [기여 안내](CONTRIBUTING.md) | 개발 환경과 기여 방법 |
 

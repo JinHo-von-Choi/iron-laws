@@ -1,0 +1,36 @@
+name: 미탐 제보
+description: 위험한 코드를 오철칙이 지적하지 않았을 때
+title: "[미탐] "
+labels: ["counterexample"]
+body:
+  - type: input
+    id: rule
+    attributes:
+      label: 관련 규칙 ID나 결함 종류
+      description: 규칙 번호를 모르면 결함 종류나 CWE 번호를 적어 주세요.
+      placeholder: IL-501, SQL 삽입, CWE-89
+    validations: {required: true}
+  - type: input
+    id: version
+    attributes:
+      label: 오철칙 버전
+      placeholder: "iron-laws --version 출력"
+    validations: {required: true}
+  - type: input
+    id: stack
+    attributes:
+      label: 언어와 프레임워크
+      placeholder: Python 3.13, FastAPI 0.120
+    validations: {required: true}
+  - type: textarea
+    id: code
+    attributes:
+      label: 놓친 코드
+      description: 외부 입력을 받는 곳부터 위험한 호출까지 담긴 가장 짧은 코드를 붙여 주세요. 공개되지 않은 다른 제품의 취약점, 비밀값, 사내 주소는 적지 마세요.
+      render: text
+    validations: {required: true}
+  - type: textarea
+    id: expected
+    attributes:
+      label: 지적해야 하는 줄과 이유
+    validations: {required: true}

@@ -18,7 +18,7 @@ uv run iron-laws check .     # 오철칙으로 이 저장소 점검
 
 ## 기여 절차
 
-1. 이슈로 개선점이나 새 규칙을 제안합니다. 오탐·미탐은 "반례 제보" 양식을 씁니다([docs/COUNTEREXAMPLES.md](docs/COUNTEREXAMPLES.md)).
+1. 이슈로 개선점이나 새 규칙을 제안합니다. 오탐·미탐은 "오탐 제보"나 "미탐 제보" 양식을 씁니다([docs/COUNTEREXAMPLES.md](docs/COUNTEREXAMPLES.md)). 오철칙 자체의 취약점은 [SECURITY.md](SECURITY.md)의 방법으로 비공개로 알려 주세요.
 2. 브랜치를 만듭니다(`feat/rule-name`, `fix/issue-description`).
 3. 코드를 씁니다.
    - 새 규칙에는 양성(잡아야 하는 코드)·음성(잡으면 안 되는 코드) 사례를 `tests/`에 더합니다.

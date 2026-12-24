@@ -1,0 +1,37 @@
+name: 오탐 제보
+description: 문제가 없는 코드를 오철칙이 지적했을 때
+title: "[오탐] "
+labels: ["counterexample"]
+body:
+  - type: input
+    id: rule
+    attributes:
+      label: 규칙 ID
+      description: 지적 앞에 붙은 번호입니다.
+      placeholder: IL-504
+    validations: {required: true}
+  - type: dropdown
+    id: grade
+    attributes:
+      label: 지적의 등급
+      options: ["확정", "확인 필요"]
+    validations: {required: true}
+  - type: input
+    id: version
+    attributes:
+      label: 오철칙 버전
+      placeholder: "iron-laws --version 출력"
+    validations: {required: true}
+  - type: textarea
+    id: code
+    attributes:
+      label: 지적받은 코드
+      description: 같은 지적이 다시 나오는 가장 짧은 코드를 붙여 주세요. 비밀값과 사내 주소는 지워 주세요.
+      render: text
+    validations: {required: true}
+  - type: textarea
+    id: reason
+    attributes:
+      label: 문제가 없다고 보는 이유
+      description: 값이 어디서 오는지, 어디서 검사하는지, 프레임워크가 무엇을 막아 주는지 적어 주세요.
+    validations: {required: true}

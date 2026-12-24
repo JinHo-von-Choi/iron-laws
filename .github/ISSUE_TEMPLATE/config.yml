@@ -1,0 +1,4 @@
+contact_links:
+  - name: 오철칙 자체의 취약점
+    url: https://github.com/JinHo-von-Choi/iron-laws/security/advisories/new
+    about: 공개 이슈로 올리지 말고 비공개로 알려 주세요.

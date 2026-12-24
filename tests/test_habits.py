@@ -28,3 +28,15 @@ def test_habit_history_records_and_trends(tmp_path: Path):
     assert third["records"] == 2 and third["trend"]["swallowed_exception"]["change"] < 0
     stored = history.read_text(encoding="utf-8")
     assert "def f" not in stored and "g()" not in stored and "/p/" not in stored  # 경로·코드는 기록하지 않는다
+
+
+def test_habit_history_does_not_follow_a_link(tmp_path: Path):
+    project = tmp_path / "p"
+    project.mkdir()
+    (project / "a.py").write_text("x = 1\n", encoding="utf-8")
+    victim = tmp_path / "victim.txt"
+    victim.write_text("원래 내용", encoding="utf-8")
+    history = tmp_path / "h.jsonl"
+    history.symlink_to(victim)
+    assert runner.invoke(app, ["habits", str(project), "--history", str(history)]).exit_code == 2
+    assert victim.read_text(encoding="utf-8") == "원래 내용"

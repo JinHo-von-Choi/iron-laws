@@ -21,6 +21,7 @@ from iron_laws.core.display import UNTRUSTED_NOTE, display_text, md_block
 from iron_laws.core.masking import mask_code_secrets, mask_secrets
 from iron_laws.core.models import AuditReport, Confidence, Violation
 from iron_laws.core.redaction import collect_named_secrets, redact_text
+from iron_laws.core.textlines import split_lines
 from iron_laws.engine.taint.sanitizers import SANITIZER_FN_RE
 
 VERDICTS = {"likely_true", "likely_false", "unsure"}
@@ -43,7 +44,7 @@ def _with_named_secrets(body: str, secrets: set[str]) -> set[str]:
 
 def _window(root: Path, rel: str, line: int, secrets: set[str]) -> str:
     try:
-        lines = (root / rel).read_text(encoding="utf-8", errors="replace").splitlines()
+        lines = split_lines((root / rel).read_text(encoding="utf-8", errors="replace"))
     except OSError:  # iron-laws: ignore[IL-301] 읽을 수 없는 파일은 코드 조각 없이 지적 문구만 보낸다
         return ""
     start, end = max(0, line - 1 - WINDOW), min(len(lines), line + WINDOW)
@@ -108,7 +109,7 @@ def handler_context(root: Path, rel: str, line: int, secrets: set[str]) -> str:
     if fn is None:
         return ""
     start, end = fn.start_point[0], min(fn.end_point[0], fn.start_point[0] + MAX_HANDLER_LINES - 1)
-    lines = text.splitlines()
+    lines = split_lines(text)
     body = "\n".join(f"{i + 1:5d}| {lines[i]}" for i in range(start, min(end + 1, len(lines))))
     return mask_code_secrets(redact_text(body, _with_named_secrets(body, secrets)))
 
@@ -310,6 +311,6 @@ def apply_triage(report: AuditReport, root: Path, command: str, secrets: set[str
 
 def _lines(base: Path, rel: str) -> list[str]:
     try:
-        return (base / rel).read_text(encoding="utf-8", errors="replace").splitlines()
+        return split_lines((base / rel).read_text(encoding="utf-8", errors="replace"))
     except OSError:  # iron-laws: ignore[IL-301] 읽을 수 없는 파일은 근거 대조를 하지 못한 것으로 남는다(빈 줄 목록 → unsupported)
         return []

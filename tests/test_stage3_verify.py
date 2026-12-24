@@ -292,6 +292,15 @@ def test_quoted_patch_paths_are_read_as_git_applies_them(tmp_path: Path):
     assert any(".git/hooks/pre-commit" in problem for problem in inspect_patch(octal).problems)
 
 
+def test_removed_line_that_looks_like_a_file_header_is_body(tmp_path: Path):
+    """SQL 주석 `-- ../old`를 지우면 patch에는 `--- ../old`로 적힌다. 파일 머리줄로 읽으면 안 된다"""
+    patch = tmp_path / "sql.diff"
+    patch.write_text("diff --git a/q.sql b/q.sql\n--- a/q.sql\n+++ b/q.sql\n@@ -1,3 +1,2 @@\n SELECT 1;\n--- ../old\n SELECT 2;\n--- a/../out\n+++ b/../out\n@@ -1 +1 @@\n-a\n+b\n")
+    info = inspect_patch(patch)
+    assert info.files == ["q.sql", "../out"]
+    assert len(info.problems) == 1  # 본문 줄 수가 끝난 뒤의 진짜 머리줄은 그대로 확인한다
+
+
 def test_files_changed_in_the_tree_join_the_patch_file_list(tmp_path: Path, monkeypatch):
     from iron_laws.verify import engine
 

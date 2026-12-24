@@ -9,14 +9,14 @@
 """
 
 import json
-import os
-import stat
 import subprocess
 from collections import Counter
 from datetime import UTC, datetime
 from pathlib import Path
 
 from iron_laws.core.git_safe import run_git
+from iron_laws.core.safe_files import append_text
+from iron_laws.core.textlines import split_lines
 
 HEALTH_FILE = ".iron-laws-health.jsonl"
 RANK = {"ok": 0, "warn": 1, "bad": 2}
@@ -49,7 +49,7 @@ def previous(root: Path, branch: str, *, history: Path | None = None, ruleset: s
     if not path.is_file():
         return None
     last = None
-    for line in path.read_text(encoding="utf-8").splitlines():
+    for line in split_lines(path.read_text(encoding="utf-8")):
         try:
             row = json.loads(line)
         except ValueError:  # iron-laws: ignore[IL-301] 깨진 줄은 비교에 쓰지 않는다
@@ -60,21 +60,8 @@ def previous(root: Path, branch: str, *, history: Path | None = None, ruleset: s
 
 
 def append(root: Path, record: dict) -> None:
-    """기록 파일 끝에 한 줄 붙인다. 점검 대상 저장소가 이 이름으로 심볼릭 링크나 특수 파일을 넣어 두면 저장소 밖 파일에 쓰게 되므로,
-    링크이거나 일반 파일이 아니거나 다른 이름으로도 연결된(하드 링크) 파일이면 쓰지 않고 OSError를 낸다."""
-    path = root / HEALTH_FILE
-    if path.is_symlink():
-        raise OSError(f"{HEALTH_FILE}이 심볼릭 링크라 기록하지 않았습니다. 링크를 지우고 다시 실행하십시오.")
-    flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_CLOEXEC", 0)
-    try:
-        fd = os.open(path, flags, 0o644)
-    except OSError as exc:  # 확인 뒤 링크로 바뀐 경우(O_NOFOLLOW)나 읽는 쪽 없는 FIFO(O_NONBLOCK)도 여기서 막힌다
-        raise OSError(f"{HEALTH_FILE}을 열 수 없어 기록하지 않았습니다: {exc.strerror or exc}") from exc
-    with os.fdopen(fd, "a", encoding="utf-8") as fh:
-        info = os.fstat(fd)
-        if not stat.S_ISREG(info.st_mode) or info.st_nlink > 1:
-            raise OSError(f"{HEALTH_FILE}이 일반 파일이 아니거나 하드 링크로 다른 파일과 이어져 있어 기록하지 않았습니다.")
-        fh.write(json.dumps(record, ensure_ascii=False) + "\n")
+    """기록 파일 끝에 한 줄 붙인다. 점검 대상 저장소가 이 이름으로 링크나 특수 파일을 넣어 두었으면 쓰지 않고 OSError를 낸다."""
+    append_text(root / HEALTH_FILE, json.dumps(record, ensure_ascii=False) + "\n")
 
 
 def worsened(before: dict, after: dict, data: dict) -> list[str]:

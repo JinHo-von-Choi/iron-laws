@@ -14,6 +14,7 @@ import pytest
 from typer.testing import CliRunner
 
 from iron_laws.cli import app
+from iron_laws.core import scan_files as reader
 from iron_laws.core.config import IronLawsConfig, Limits
 from iron_laws.core.models import Confidence
 from iron_laws.core.scanner import AuditScanner
@@ -278,14 +279,14 @@ def test_unreadable_file_is_reported_as_error(tmp_path: Path, monkeypatch):
     target = tmp_path / "locked.py"
     target.write_text("x = 1\n")
     (tmp_path / "ok.py").write_text("y = 2\n")
-    original = Path.read_bytes
+    original = reader.read_limited
 
-    def fail_for_locked(self):
-        if self.name == "locked.py":
+    def fail_for_locked(path, limit):
+        if path.name == "locked.py":
             raise PermissionError(13, "Permission denied")
-        return original(self)
+        return original(path, limit)
 
-    monkeypatch.setattr(Path, "read_bytes", fail_for_locked)
+    monkeypatch.setattr(reader, "read_limited", fail_for_locked)
     report = AuditScanner(tmp_path).scan()
     assert report.summary.scan_status == "incomplete"
     assert any(d.kind == "read" and d.file_path == "locked.py" for d in report.diagnostics)

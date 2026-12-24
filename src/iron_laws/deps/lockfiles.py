@@ -10,7 +10,6 @@
 
 import json
 import re
-import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -49,51 +48,14 @@ class LockInfo:
     maven_project: tuple[str, str] | None = None
 
 
-def _mark_parents(packages: dict[str, Package], edges: dict[str, set[str]]) -> None:
-    for parent, children in edges.items():
-        for child in children:
-            if child in packages and parent in packages:
-                packages[child].parents.add(parent)
-
-
 def parse_uv_lock(path: Path) -> LockInfo:
-    data = tomllib.loads(path.read_text(encoding="utf-8"))
-    packages: dict[str, Package] = {}
-    edges: dict[str, set[str]] = {}
-    direct: set[str] = set()
-    for item in data.get("package") or []:
-        name = normalize_name("PyPI", str(item.get("name")))
-        source = item.get("source") or {}
-        deps = {normalize_name("PyPI", d["name"]) for d in item.get("dependencies") or [] if isinstance(d, dict) and d.get("name")}
-        optional = [d for group in (item.get("optional-dependencies") or {}).values() for d in group]
-        dev = [d for group in (item.get("dev-dependencies") or {}).values() for d in group]
-        extra = {normalize_name("PyPI", d["name"]) for d in [*optional, *dev] if isinstance(d, dict) and d.get("name")}
-        if source.get("virtual") == "." or source.get("editable") == ".":
-            direct |= deps | extra
-            continue
-        packages[name] = Package("PyPI", name, str(item.get("version") or ""), source_file=path.name)
-        edges[name] = deps
-    _mark_parents(packages, edges)
-    for pkg in packages.values():
-        pkg.direct = pkg.name in direct
-    return LockInfo(path.as_posix(), "uv.lock", "PyPI", [p for p in packages.values() if p.version], {"versions": True, "direct_transitive": True, "graph": True})
+    return _from_graph(path, "uv.lock", {"versions": True, "direct_transitive": True, "graph": True})
 
 
 def parse_poetry_lock(path: Path) -> LockInfo:
-    data = tomllib.loads(path.read_text(encoding="utf-8"))
-    packages: dict[str, Package] = {}
-    edges: dict[str, set[str]] = {}
-    for item in data.get("package") or []:
-        name = normalize_name("PyPI", str(item.get("name")))
-        packages[name] = Package("PyPI", name, str(item.get("version") or ""), source_file=path.name)
-        edges[name] = {normalize_name("PyPI", d) for d in (item.get("dependencies") or {})}
-    _mark_parents(packages, edges)
-    root = pyproject_direct(path.parent / "pyproject.toml")
-    has_root = bool(root)
-    for pkg in packages.values():
-        pkg.direct = (pkg.name in root) if has_root else None
+    has_root = bool(pyproject_direct(path.parent / "pyproject.toml"))
     notes = [] if has_root else ["pyproject.toml이 없거나 직접 의존이 적혀 있지 않아 직접·전이를 알 수 없습니다."]
-    return LockInfo(path.as_posix(), "poetry.lock", "PyPI", list(packages.values()), {"versions": True, "direct_transitive": has_root, "graph": True}, notes)
+    return _from_graph(path, "poetry.lock", {"versions": True, "direct_transitive": has_root, "graph": True}, notes)
 
 
 def parse_requirements(path: Path) -> LockInfo:
@@ -102,7 +64,7 @@ def parse_requirements(path: Path) -> LockInfo:
         m = REQ_LINE.match(line.split("#", 1)[0].split(";", 1)[0])
         if m:
             name = normalize_name("PyPI", m.group(1))
-            packages[name] = Package("PyPI", name, m.group(2), source_file=path.name)
+            packages[f"{name}@{m.group(2)}"] = Package("PyPI", name, m.group(2), source_file=path.name)  # 환경 표시(`;`)에 따라 버전이 둘 이상일 수 있다
     return LockInfo(path.as_posix(), "requirements", "PyPI", list(packages.values()), {"versions": True, "direct_transitive": False, "graph": False}, ["requirements 파일에는 의존 관계가 없어 직접·전이를 알 수 없습니다."])
 
 
@@ -140,6 +102,8 @@ def _from_graph(path: Path, kind: str, caps: dict[str, bool], notes: list[str] |
             parents.setdefault(child, set()).add(graph.nodes[parent].name)
     packages = []
     for node in graph.nodes.values():
+        if not node.version:
+            continue  # 버전이 없는 항목(작업 폴더의 패키지)은 권고와 대조할 수 없다
         direct = node.direct if node.direct is not None else (False if caps["direct_transitive"] else None)
         packages.append(Package(node.ecosystem, node.name, node.version, direct=direct, dev=node.dev, source_file=path.name, parents=parents.get(node.id, set())))
     return LockInfo(path.as_posix(), kind, graph.ecosystem, packages, caps, notes or [])

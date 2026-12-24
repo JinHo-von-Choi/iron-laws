@@ -5,6 +5,9 @@
 """
 
 import json
+import os
+import tempfile
+import uuid
 from pathlib import Path
 
 from typer.testing import CliRunner
@@ -239,3 +242,16 @@ def test_stop_reports_layer_violation_from_edited_file(tmp_path: Path):
     assert _run("claude-code", {**session, "hook_event_name": "PostToolUse", "tool_input": {"file_path": "app/repo/users.py"}}).exit_code == 0
     stop = _run("claude-code", {**session, "hook_event_name": "Stop"})
     assert stop.exit_code == 2 and "ARC-207" in stop.stderr and "app/repo/users.py:1" in stop.stderr
+
+
+def test_hook_state_is_not_written_through_a_planted_link(tmp_path: Path, monkeypatch):
+    """다른 사용자가 상태 폴더 자리에 만들어 둔 링크를 따라가 파일을 쓰지 않고, 저장하지 못한 이유를 알린다"""
+    shared, target, project = tmp_path / "tmp", tmp_path / "target", tmp_path / "p"
+    for directory in (shared, target, project):
+        directory.mkdir()
+    (shared / f"iron-laws-hook-{os.getuid()}").symlink_to(target, target_is_directory=True)
+    monkeypatch.setattr(tempfile, "tempdir", str(shared))
+    event = json.dumps({"hook_event_name": "SessionStart", "session_id": uuid.uuid4().hex, "cwd": str(project)})
+    result = runner.invoke(app, ["hook", "claude-code"], input=event)
+    assert result.exit_code == 0 and "세션 상태를 저장하지 못해" in result.stdout
+    assert list(target.iterdir()) == []

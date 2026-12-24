@@ -303,13 +303,14 @@ def install_sinks():
 
         io.FileIO = fake_fileio
 
-        real_os_open = os.open
-        handle, empty_file = tempfile.mkstemp(prefix="iron-laws-empty-")  # 실행마다 새로 만든다(작업 폴더에 남기지 않는다)
+        handle, empty_name = tempfile.mkstemp(prefix="iron-laws-empty-")
         os.close(handle)
+        empty_file = os.open(empty_name, os.O_RDONLY)
+        os.unlink(empty_name)  # 이름은 바로 지우고 열어 둔 파일만 쓴다. 임시 폴더와 작업 폴더에 남는 것이 없다
 
         def fake_os_open(path, flags=0, *a, **k):
             CALLS.append({"api": "os.open", "path": resolve_path(path), "mode": str(flags)})
-            return real_os_open(empty_file, os.O_RDONLY)  # 실제 파일 대신 빈 일반 파일을 연다
+            return os.dup(empty_file)  # 실제 파일 대신 빈 일반 파일을 연다
 
         os.open = fake_os_open
         posix.open = fake_os_open

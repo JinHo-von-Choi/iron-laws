@@ -11,6 +11,7 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from iron_laws.core.models import Severity
+from iron_laws.core.safe_files import read_limited
 from iron_laws.engine.languages import EXTENSION_TO_LANG
 
 DEFAULT_EXCLUDES = [
@@ -334,6 +335,7 @@ class IronLawsConfig(BaseModel):
 
 
 CONFIG_NAMES = (".iron-laws.yml", ".iron-laws.yaml")
+MAX_CONFIG_BYTES = 1_000_000
 
 
 def find_config_file(root_path: Path, explicit: Path | None = None, search_parents: bool = False) -> Path | None:
@@ -361,7 +363,10 @@ def load_config(
         return IronLawsConfig(), "기본값"
 
     try:
-        data = yaml.safe_load(config_file.read_text(encoding="utf-8"))
+        raw = read_limited(config_file, MAX_CONFIG_BYTES)
+        if raw is None:
+            raise ConfigError(f"설정 파일이 너무 큽니다({MAX_CONFIG_BYTES:,}바이트 초과): {config_file}")
+        data = yaml.safe_load(raw.decode("utf-8"))
     except (yaml.YAMLError, OSError, UnicodeDecodeError) as e:
         raise ConfigError(f"설정 파일을 읽을 수 없습니다: {config_file} ({e})") from e
 

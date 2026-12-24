@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from datetime import date
 
 from iron_laws.core.models import Violation
+from iron_laws.core.textlines import split_lines
 from iron_laws.engine.source import SourceFile
 
 SUPPRESS_RE = re.compile(
@@ -226,7 +227,7 @@ def _comment_texts(src: SourceFile) -> list[tuple[int, str]]:
     if src.root is not None:
         for node in src.comment_nodes:
             first = node.start_point[0] + 1
-            for offset, line in enumerate(src.text_of(node).splitlines() or [""]):
+            for offset, line in enumerate(split_lines(src.text_of(node)) or [""]):
                 found.append((first + offset, line))
         return found
     if src.kind in HASH_KINDS:

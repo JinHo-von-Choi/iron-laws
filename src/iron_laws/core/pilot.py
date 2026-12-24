@@ -19,6 +19,7 @@ from typing import Any
 
 from iron_laws.core.config import ConfigError
 from iron_laws.core.pilot_records import validate_record
+from iron_laws.core.textlines import split_lines
 
 PILOT_FILE = ".iron-laws-pilot.jsonl"
 ARMS = ("baseline", "bundle")
@@ -38,7 +39,7 @@ class PilotStore:
             return []
         rows = []
         projects_by_pr: dict[str, set[str]] = {}
-        for number, line in enumerate(self.path.read_text(encoding="utf-8").splitlines(), start=1):
+        for number, line in enumerate(split_lines(self.path.read_text(encoding="utf-8")), start=1):
             if not line.strip():
                 continue
             try:

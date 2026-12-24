@@ -134,3 +134,12 @@ def test_registered_tools_over_the_sdk(project: Path):
     assert "command" not in json.dumps(check.inputSchema)  # 임의 명령을 받는 입력이 없다
     verify = next(t for t in listed if t.name == "verify_patch")
     assert "test_preset" in verify.inputSchema["properties"] and "test_cmd" not in verify.inputSchema["properties"]
+
+
+def test_policy_files_outside_the_root_are_refused(project: Path, tmp_path: Path):
+    """점검 대상 저장소의 설정이 기준 폴더 밖 파일을 명세로 가리켜도 그 내용이 응답에 나오지 않는다"""
+    (tmp_path / "private.yml").write_text("token: outside-value\n", encoding="utf-8")
+    (project / ".iron-laws.yml").write_text("policies:\n  custom_spec: ../private.yml\n", encoding="utf-8")
+    with pytest.raises((ConfigError, ToolInputError)) as caught:
+        IronLawsTools(load_settings(project, None)).check(".")
+    assert "outside-value" not in str(caught.value)

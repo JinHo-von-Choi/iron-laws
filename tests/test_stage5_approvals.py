@@ -15,6 +15,7 @@ import pytest
 from typer.testing import CliRunner
 
 from iron_laws.cli import app
+from iron_laws.core import scan_files
 from iron_laws.core.approvals import ApprovalStore, approve_record
 from iron_laws.core.baseline import (
     BaselineStatus,
@@ -409,14 +410,14 @@ def test_unreadable_file_is_unobserved_not_resolved(tmp_path: Path, monkeypatch)
     project = make(tmp_path / "proj")
     store = tmp_path / "s.jsonl"
     approval_id = approve(project, store)
-    original = Path.read_bytes
+    original = scan_files.read_limited
 
-    def locked(self):
-        if self.name == "app.py":
+    def locked(path, limit):
+        if path.name == "app.py":
             raise PermissionError(13, "Permission denied")
-        return original(self)
+        return original(path, limit)
 
-    monkeypatch.setattr(Path, "read_bytes", locked)
+    monkeypatch.setattr(scan_files, "read_limited", locked)
     scanner = AuditScanner(project, approvals=ApprovalStore(store))
     report = scanner.scan()
     assert scanner.approval_rows[0].approval.id == approval_id and scanner.approval_rows[0].status == "unobserved"

@@ -15,6 +15,8 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
+from iron_laws.core.safe_files import replace_text
+
 logger = logging.getLogger(__name__)
 
 INDEX_SECONDS = 20.0
@@ -60,7 +62,7 @@ def build(root: Path, config) -> dict | None:
 
 def save(path: Path, index: dict) -> None:
     try:
-        path.write_text(json.dumps(index), encoding="utf-8")
+        replace_text(path, json.dumps(index))
     except OSError as exc:
         logger.debug("함수 색인을 쓰지 못했습니다: %s", exc)
 

@@ -20,7 +20,7 @@ except ImportError:  # pragma: no cover - Windows 경로
 
 from iron_laws.core.approvals import ApprovalStatusRow, ApprovalStore
 from iron_laws.core.baseline import Baseline
-from iron_laws.core.config import InputPathError, IronLawsConfig, load_config
+from iron_laws.core.config import ConfigError, InputPathError, IronLawsConfig, load_config
 from iron_laws.core.contract import Contract, default_contract
 from iron_laws.core.impact import ImpactInput, impact_scope
 from iron_laws.core.ledger import build_ledger as build_ledger
@@ -96,6 +96,13 @@ def _cross_file_by_language(index: xfile.ProjectIndex | None, sources: list[Sour
 
 
 class AuditScanner(ScanFileReader, ScanEvidenceBuilder, ScanResultBuilder):
+    def _reject_outside_policy_files(self) -> None:
+        """범위를 정해 점검할 때는 설정이 가리키는 명세·색인 파일도 그 폴더 안에 있어야 한다. 밖의 파일 내용이 결과에 섞이지 않게 한다."""
+        for name in ("custom_spec", "package_index", "eol_db"):
+            value = getattr(self.config.policies, name)
+            if value and not Path(value).resolve().is_relative_to(self.confine_root):
+                raise ConfigError(f"policies.{name}가 허용된 폴더 밖을 가리켜 점검하지 않았습니다")
+
     @property
     def _ledger_builder(self):
         # 기존 scanner.build_ledger 대체 지점은 독립 검증 실패 주입에도 사용된다.
@@ -139,6 +146,8 @@ class AuditScanner(ScanFileReader, ScanEvidenceBuilder, ScanResultBuilder):
             self.config, self.config_source = load_config(self.root_path, config_path, search_parents)
         if respect_gitignore is not None:
             self.config.respect_gitignore = respect_gitignore
+        if self.confine_root is not None:
+            self._reject_outside_policy_files()
         self.fail_on_source = "설정 파일" if self.config_source not in ("기본값", "코드에서 전달") else "기본값"
         self.contract = contract or default_contract()
         self.contract_source = contract_source if contract is not None else "기본값"

@@ -30,6 +30,7 @@ from iron_laws.core.baseline import (
     save_baseline,
 )
 from iron_laws.core.config import ConfigError
+from iron_laws.core.textlines import split_lines
 
 
 @baseline_app.command("create")
@@ -151,7 +152,7 @@ def feedback_summary_command(file: Path = typer.Option(Path(FEEDBACK_FILE), "--f
         err.print(f"[yellow]기록 파일이 없습니다: {file}[/yellow]")
         raise typer.Exit(2)
     stats: dict[str, dict[str, int]] = {}
-    for raw in file.read_text(encoding="utf-8").splitlines():
+    for raw in split_lines(file.read_text(encoding="utf-8")):
         if not raw.strip():
             continue
         try:

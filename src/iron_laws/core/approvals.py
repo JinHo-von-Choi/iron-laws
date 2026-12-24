@@ -27,6 +27,7 @@ from iron_laws.core.config import ConfigError
 from iron_laws.core.dependencies import Premise, explain_dependencies
 from iron_laws.core.hash_chain import GENESIS, chain_problems, load_records
 from iron_laws.core.models import BaselineStatus, Violation
+from iron_laws.core.safe_files import replace_text
 
 APPROVALS_SCHEMA = 1
 SIGNED_PAYLOAD_PREFIX = b"iron-laws-approval/1 "
@@ -322,7 +323,10 @@ class ApprovalStore:
             record.hash = record.compute_hash()
             previous = record.hash
             rebuilt.append(record)
-        self.path.write_text("".join(r.line() for r in rebuilt), encoding="utf-8")
+        try:
+            replace_text(self.path, "".join(r.line() for r in rebuilt))
+        except OSError as e:
+            raise ConfigError(f"승인 기록을 정리하지 못했습니다. 원래 기록은 그대로입니다: {e}") from e
         removed = len(self.records) - len(rebuilt)
         self.records = rebuilt
         return removed

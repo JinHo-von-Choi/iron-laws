@@ -12,6 +12,7 @@ from pathlib import Path
 
 from tree_sitter import Node
 
+from iron_laws.core.textlines import split_lines
 from iron_laws.engine.languages import Lang, detect_language, get_parser, query_nodes
 
 TEMPLATE_SUFFIXES = {".html", ".htm", ".jinja", ".jinja2", ".j2", ".cshtml", ".razor", ".twig", ".ejs"}
@@ -107,7 +108,7 @@ class SourceFile:
     @cached_property
     def lines(self) -> list[str]:
         """줄 단위 규칙이 읽는 줄. 너무 긴 줄은 빈 줄로 바꿔 줄 번호는 그대로 두고 정규식 시간이 줄 길이에 묶이지 않게 한다."""
-        return [line if len(line) <= MAX_REGEX_LINE else "" for line in self.text.splitlines()]
+        return [line if len(line) <= MAX_REGEX_LINE else "" for line in split_lines(self.text)]
 
     @cached_property
     def folded_text(self) -> str:
@@ -248,7 +249,7 @@ class SourceFile:
 
     @cached_property
     def code_lines(self) -> list[str]:
-        return self.code_text.splitlines()
+        return split_lines(self.code_text)
 
     def code_lines_with(self, *words: str) -> list[tuple[int, str]]:
         """words(소문자) 가운데 하나라도 들어 있는 코드 줄의 (줄 번호, 줄). 대소문자는 가리지 않는다.
@@ -269,7 +270,7 @@ class SourceFile:
     def _folded_code(self) -> tuple[str, list[int]]:
         """소문자로 바꾼 코드 원문과 줄마다 시작하는 위치"""
         starts, at = [], 0
-        for line in self.code_text.splitlines(keepends=True):
+        for part in self.code_text.split("\n"):
             starts.append(at)
-            at += len(line)
+            at += len(part) + 1
         return fold_case(self.code_text), starts

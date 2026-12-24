@@ -13,6 +13,7 @@ from typing import Protocol
 from pydantic import BaseModel, ValidationError
 
 from iron_laws.core.config import ConfigError
+from iron_laws.core.textlines import split_lines
 
 GENESIS = "0" * 24
 
@@ -28,7 +29,7 @@ class ChainedRecord(Protocol):
 def load_records[RecordT: BaseModel](path: Path, model: type[RecordT], label: str) -> list[RecordT]:
     """기록 파일을 줄마다 model로 읽는다. 읽을 수 없는 파일이나 줄이 있으면 ConfigError로 끝낸다(건너뛰지 않는다)."""
     try:
-        lines = path.read_text(encoding="utf-8").splitlines()
+        lines = split_lines(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError) as e:
         raise ConfigError(f"{label}을 읽을 수 없습니다: {path} ({e})") from e
     records: list[RecordT] = []

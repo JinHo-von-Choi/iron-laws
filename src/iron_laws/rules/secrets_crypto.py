@@ -10,6 +10,7 @@ import json
 import re
 
 from iron_laws.core.models import Confidence, IronLaw, Severity, Violation
+from iron_laws.core.textlines import split_lines
 from iron_laws.engine.ast_tools import (
     Call,
     enclosing_function,
@@ -352,7 +353,7 @@ class InsecureCryptoRule(BaseRule):
     def check(self, src: SourceFile) -> list[Violation]:
         found = []
         lines = src.code_lines
-        bare_lines = src.code_text_without_strings.splitlines() if src.root is not None else lines
+        bare_lines = split_lines(src.code_text_without_strings) if src.root is not None else lines
         if src.lang is Lang.JAVA and src.root is not None:
             # getProperty(키, 기본값)의 기본값은 쓰이는 알고리즘이 아니다. 실제 값은 getInstance 인자를 설정 파일로 풀어 check_project가 판정한다
             lines = self._blank_nodes(lines, property_defaults(src))

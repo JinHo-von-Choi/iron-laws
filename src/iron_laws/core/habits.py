@@ -13,6 +13,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from iron_laws.core.models import AuditReport
+from iron_laws.core.safe_files import replace_text
+from iron_laws.core.textlines import split_lines
 from iron_laws.verify.debt_delta import HABIT_OF_RULE, HABITS, MAPPING_VERSION
 
 
@@ -36,7 +38,7 @@ def append(history: Path, record: dict) -> list[dict]:
         rows[-1] = record  # 같은 코드를 다시 점검하면 마지막 기록을 바꾼다(같은 점을 두 번 찍지 않는다)
     else:
         rows.append(record)
-    history.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
+    replace_text(history, "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows))
     return rows
 
 
@@ -44,7 +46,7 @@ def load(history: Path) -> list[dict]:
     if not history.is_file():
         return []
     rows = []
-    for line in history.read_text(encoding="utf-8").splitlines():
+    for line in split_lines(history.read_text(encoding="utf-8")):
         try:
             row = json.loads(line)
         except ValueError:  # iron-laws: ignore[IL-301] 손상된 습관 기록 줄은 건너뛰고 나머지 줄로 집계한다

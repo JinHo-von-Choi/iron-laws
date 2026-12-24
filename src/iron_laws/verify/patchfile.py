@@ -17,6 +17,7 @@ MAX_PATCH_BYTES = 2_000_000
 DIFF_HEADER_RE = re.compile(r"^(?:---|\+\+\+) (?P<path>.+?)(?:\t.*)?$")
 GIT_HEADER_RE = re.compile(r"^diff --git (?P<rest>.+)$")
 UNQUOTED_PAIR_RE = re.compile(r"^a/(?P<a>.+?) b/(?P<b>.+)$")
+HUNK_HEADER_RE = re.compile(r"^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@")
 QUOTED_TOKEN_RE = re.compile(r'"(?:\\.|[^"\\])*"')
 C_ESCAPES = {"a": 7, "b": 8, "t": 9, "n": 10, "v": 11, "f": 12, "r": 13, '"': 34, "\\": 92}
 # 후보 patch가 건드리면 안 되는 저장소 내부·실행 위험 경로
@@ -106,6 +107,24 @@ def _unsafe_path(path: str) -> str | None:
     return None
 
 
+def patch_lines(text: str) -> list[tuple[str, bool]]:
+    """patch의 줄(줄 끝의 `\\r`은 그대로 둔다)과, 그 줄이 hunk 본문인지. hunk 머리(`@@ -a,b +c,d @@`)에 적힌 줄 수만큼을 본문으로 본다.
+    지운 줄 `-- 설명`은 patch에서 `--- 설명`이 되어 파일 머리줄과 모양이 같으므로 줄 수로 가려야 한다."""
+    rows: list[tuple[str, bool]] = []
+    old = new = 0
+    for line in text.removesuffix("\n").split("\n"):
+        mark = line[:1].strip()  # 문맥 줄은 빈칸으로 시작하거나, 빈칸까지 지워진 빈 줄이다
+        if (old > 0 or new > 0) and mark in ("", "+", "-", "\\"):
+            rows.append((line, True))
+            old -= mark in ("", "-")
+            new -= mark in ("", "+")
+            continue
+        head = HUNK_HEADER_RE.match(line)
+        old, new = (int(head.group(1) or 1), int(head.group(2) or 1)) if head else (0, 0)
+        rows.append((line, False))
+    return rows
+
+
 def inspect_patch(patch_path: Path) -> PatchInfo:
     raw = patch_path.read_bytes()
     info = PatchInfo(digest=hashlib.sha256(raw).hexdigest(), size=len(raw))
@@ -115,7 +134,10 @@ def inspect_patch(patch_path: Path) -> PatchInfo:
     text = raw.decode("utf-8", errors="replace")
     seen: set[str] = set()
     pending_rename: str | None = None
-    for line in text.splitlines():
+    for line, in_body in patch_lines(text):
+        if in_body:
+            continue
+        line = line.rstrip("\r")
         if line.startswith("GIT binary patch") or line.startswith("Binary files "):
             info.binary = True
             info.problems.append("바이너리 patch는 지원하지 않는다")

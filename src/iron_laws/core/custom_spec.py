@@ -138,12 +138,27 @@ def _examples(entry: SpecEntry, form: str) -> dict[str, str]:
     return {entry.languages[0]: examples} if isinstance(examples, str) else dict(examples)
 
 
+def _spec_problem(error: Exception) -> str:
+    """명세를 읽지 못한 이유. 경로를 잘못 적으면 명세가 아닌 파일일 수 있으므로 파일의 내용은 옮기지 않고 위치와 오류 종류만 적는다."""
+    if isinstance(error, ValidationError):
+        items = [f"{'.'.join(str(part) for part in item['loc'])}: {item['type']}" for item in error.errors(include_input=False, include_context=False)]
+        return "형식이 맞지 않는 항목 " + ", ".join(items[:5])
+    if isinstance(error, yaml.YAMLError):
+        mark = getattr(error, "problem_mark", None)
+        return f"YAML 문법 오류{f', {mark.line + 1}번째 줄' if mark is not None else ''}"
+    if isinstance(error, UnicodeDecodeError):
+        return "UTF-8로 쓴 파일이 아닙니다"
+    if isinstance(error, OSError):
+        return error.strerror or type(error).__name__
+    return "맨 위가 이름: 값 형식이 아닙니다"
+
+
 def read_spec(path: Path) -> LoadedSpec:
     try:
         raw = path.read_bytes()
         spec = CustomSpec(**(yaml.safe_load(raw.decode("utf-8")) or {}))
     except (OSError, UnicodeDecodeError, yaml.YAMLError, ValidationError, TypeError) as e:
-        raise ConfigError(f"명세 파일을 읽을 수 없습니다: {path} ({e})") from e
+        raise ConfigError(f"명세 파일을 읽을 수 없습니다: {path} ({_spec_problem(e)})") from e
     for kind in KINDS:
         for entry in getattr(spec, kind):
             _check_entry(kind, entry)

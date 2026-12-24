@@ -8,6 +8,7 @@
 import re
 
 from iron_laws.core.models import Confidence, IronLaw, RuleLayer, Severity, Violation
+from iron_laws.core.textlines import split_lines
 from iron_laws.engine.ast_tools import (
     is_literal,
     iter_calls,
@@ -108,7 +109,7 @@ class CommentSensitiveInfoRule(BaseRule):
         if src.root is not None:
             for node in src.comment_nodes:
                 text = src.text_of(node)
-                for offset, part in enumerate(text.splitlines() or [text]):
+                for offset, part in enumerate(split_lines(text) or [text]):
                     entries.append((node.start_point[0] + 1 + offset, part))
         elif src.kind in ("shell", "yaml", "env", "properties", "docker", "compose", "actions"):
             for idx, line in enumerate(src.lines, start=1):

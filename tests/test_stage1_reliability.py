@@ -16,6 +16,7 @@ import yaml
 from typer.testing import CliRunner
 
 from iron_laws.cli import app
+from iron_laws.core import scan_files as reader
 from iron_laws.core.baseline import load_baseline
 from iron_laws.core.scanner import AuditScanner
 from tests.helpers import lines_of, scan_files
@@ -149,14 +150,14 @@ def test_deleted_or_unreadable_file_is_unobserved_not_resolved(tmp_path: Path, m
     (tmp_path / "b.py").write_text(HANDLER.replace("def h", "def g"))
     base = baseline_for(tmp_path)
     (tmp_path / "a.py").unlink()
-    original = Path.read_bytes
+    original = reader.read_limited
 
-    def locked(self):
-        if self.name == "b.py":
+    def locked(path, limit):
+        if path.name == "b.py":
             raise PermissionError(13, "Permission denied")
-        return original(self)
+        return original(path, limit)
 
-    monkeypatch.setattr(Path, "read_bytes", locked)
+    monkeypatch.setattr(reader, "read_limited", locked)
     report = AuditScanner(tmp_path, baseline=load_baseline(base)).scan()
     assert report.summary.resolved_count == 0
     assert report.summary.unobserved_count == 2

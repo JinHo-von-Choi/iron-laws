@@ -25,6 +25,8 @@ DEFAULT_ALLOWED_COMMANDS = [["python", "-m", "pytest"], ["python", "-m", "unitte
 SHELL_NAMES = frozenset({"sh", "bash", "zsh", "dash", "ksh", "fish", "cmd", "cmd.exe", "powershell", "powershell.exe", "pwsh"})
 ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 EXCERPT_CHARS = 2000
+# 상한 때문에 메모리나 프로세스를 받지 못했을 때 실행 환경이 내는 오류
+ALLOCATION_FAILURE_RE = re.compile(r"^(?:E\s+)?MemoryError\b|^BlockingIOError: \[Errno 11\]|Cannot allocate memory|std::bad_alloc|java\.lang\.OutOfMemoryError|JavaScript heap out of memory", re.MULTILINE)
 CLEANUP_TIMEOUT_S = 10.0
 
 
@@ -196,6 +198,9 @@ class Runner(ABC):
         elif proc.returncode in (137, -9):
             result.status, result.limit_reached = "resource_limit", True
             result.notes.append("강제 종료(SIGKILL)되었다. 메모리 상한 등 자원 상한에 도달했을 수 있어 시험 실패로 세지 않는다")
+        elif self.hit_limit(proc.returncode, output):
+            result.status, result.limit_reached = "resource_limit", True
+            result.notes.append("메모리나 프로세스를 더 받지 못해 끝났다. 자원 상한에 도달했을 수 있어 시험 실패로 세지 않는다")
         elif proc.returncode == 0:
             result.status = "passed"
         elif proc.returncode in (125, 126, 127) or self.is_runner_error(proc.returncode, output):
@@ -206,6 +211,10 @@ class Runner(ABC):
         return result
 
     def is_runner_error(self, exit_code: int | None, output: str) -> bool:
+        return False
+
+    def hit_limit(self, exit_code: int | None, output: str) -> bool:
+        """강제 종료 없이 자원 상한에 걸려 끝났는가"""
         return False
 
 
@@ -283,14 +292,22 @@ class BwrapRunner(Runner):
     def __init__(self) -> None:
         self._probe: tuple[bool, str] | None = None
 
-    def _base(self, workdir: Path) -> list[str]:
+    def _base(self, workdir: Path, limits: RunLimits) -> list[str]:
         return [
             "bwrap", "--unshare-all", "--die-with-parent", "--new-session",
             "--ro-bind", "/usr", "/usr", "--symlink", "usr/bin", "/bin", "--symlink", "usr/lib", "/lib", "--symlink", "usr/lib64", "/lib64",
-            "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp",  # noqa: S108 - 격리 안의 tmpfs
+            "--proc", "/proc", "--dev", "/dev", "--size", str(limits.tmpfs_mib << 20), "--tmpfs", "/tmp",  # noqa: S108 - 격리 안의 tmpfs
             "--bind", str(workdir.resolve()), "/work", "--chdir", "/work",
             "--clearenv", "--setenv", "HOME", "/tmp", "--setenv", "PATH", "/usr/bin:/bin", "--setenv", "PYTHONDONTWRITEBYTECODE", "1",  # noqa: S108
+            *self._limited(limits),
         ]
+
+    @staticmethod
+    def _limited(limits: RunLimits) -> list[str]:
+        """격리 안에서 자원 상한을 걸고 명령을 시작한다. 메모리와 프로세서 시간은 프로세스마다, 프로세스 수는 격리 전체에 건다.
+        메모리는 주소 공간(RLIMIT_AS)이 아니라 쓰기 가능한 데이터(RLIMIT_DATA)로 센다. JVM과 Node.js는 쓰지 않을 주소 공간을 크게 예약하기 때문이다."""
+        seconds = max(1, int(limits.timeout_s * limits.cpus))
+        return ["prlimit", f"--data={limits.memory_mib << 20}", f"--nproc={limits.pids}", f"--cpu={seconds}", "--core=0", "--"]
 
     def available(self) -> tuple[bool, str]:
         if self._probe is None:
@@ -301,7 +318,8 @@ class BwrapRunner(Runner):
 
                 with tempfile.TemporaryDirectory() as tmp:
                     try:
-                        probe = subprocess.run([*self._base(Path(tmp)), "true"], capture_output=True, text=True, timeout=20)  # noqa: S603
+                        # 상한을 건 채로 자식 프로세스까지 만들어 본다. 상한을 걸 수 없는 환경이면 쓰지 않는다
+                        probe = subprocess.run([*self._base(Path(tmp), RunLimits()), "sh", "-c", "true & wait $!"], capture_output=True, text=True, timeout=20)  # noqa: S603
                         ok = probe.returncode == 0
                         self._probe = (ok, "" if ok else f"bubblewrap 격리를 만들지 못했다: {(probe.stderr or '').strip()[:120]}")
                     except (OSError, subprocess.SubprocessError) as e:
@@ -309,7 +327,10 @@ class BwrapRunner(Runner):
         return self._probe
 
     def build_command(self, workdir: Path, argv: list[str], limits: RunLimits, container_name: str) -> list[str]:
-        return [*self._base(workdir), *argv]
+        return [*self._base(workdir, limits), *argv]
+
+    def hit_limit(self, exit_code: int | None, output: str) -> bool:
+        return exit_code not in (0, None) and ALLOCATION_FAILURE_RE.search(output) is not None
 
 
 class NoRunner(Runner):

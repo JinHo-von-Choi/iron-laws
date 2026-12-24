@@ -19,6 +19,8 @@ from iron_laws.core.build_manifest import classify, exclude_pattern, listed_file
 from iron_laws.core.config import DEFAULT_EXCLUDES, SPECIAL_FILE_PATTERNS, ConfigError
 from iron_laws.core.models import Diagnostic
 from iron_laws.core.paths import is_test_path, looks_vendored_js
+from iron_laws.core.safe_files import NotRegularFileError, read_limited
+from iron_laws.core.textlines import split_lines
 from iron_laws.engine.languages import detect_language
 from iron_laws.engine.project import matches_gitignore
 from iron_laws.engine.source import MAX_REGEX_LINE, BatchSourceState, SourceFile
@@ -294,13 +296,16 @@ class ScanFileReader:
         for file_path, rel_path in self._discover_paths():
             rel = rel_path.as_posix()
             try:
-                if file_path.stat().st_size > max_bytes:
-                    data_skipped += self._skip_by_guess(rel_path, "파일 크기 한도 초과")
-                    continue
-                raw = file_path.read_bytes()
+                raw = read_limited(file_path, max_bytes)
+            except NotRegularFileError:  # iron-laws: ignore[IL-301] 건너뛴 파일 목록에 남기고, 원본 코드 파일이면 점검 공백으로 알린다
+                data_skipped += self._skip_by_guess(rel_path, "일반 파일이 아님(장치, FIFO 등)")
+                continue
             except OSError as e:
                 self._skipped.append({"path": rel, "reason": f"읽기 실패: {e.strerror or e}", "basis": "error"})
                 self._diagnostics.append(Diagnostic(kind="read", severity="error", file_path=rel, message=f"파일을 읽지 못해 점검하지 못했습니다: {e.strerror or e}"))
+                continue
+            if raw is None:
+                data_skipped += self._skip_by_guess(rel_path, "파일 크기 한도 초과")
                 continue
             if cache is not None and (cached := cache.lookup(rel_path, raw)) is not None:
                 sources.append(cached)
@@ -318,7 +323,7 @@ class ScanFileReader:
             if (rel_path.suffix.lower() in MINIFIED_SUFFIXES or detect_language(rel_path) is None) and looks_minified(content):
                 data_skipped += self._skip_by_guess(rel_path, "압축·생성된 파일로 판단")
                 continue
-            long_lines = sum(1 for line in content.splitlines() if len(line) > MAX_REGEX_LINE)
+            long_lines = sum(1 for line in split_lines(content) if len(line) > MAX_REGEX_LINE)
             if long_lines:
                 self._diagnostics.append(Diagnostic(
                     kind="long_line", severity="warning", file_path=rel,

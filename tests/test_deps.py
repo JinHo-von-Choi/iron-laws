@@ -17,6 +17,8 @@ from iron_laws.cli import app
 from iron_laws.deps import report as dep_report
 from iron_laws.deps.advise import analyze
 from iron_laws.deps.lockfiles import (
+    LockInfo,
+    Package,
     parse_lock,
     parse_package_lock,
     parse_pnpm_lock,
@@ -372,3 +374,24 @@ def test_parse_lock_rejects_unknown_files(tmp_path: Path):
 
 def test_range_dataclass_roundtrip():
     assert Range("SEMVER", [("introduced", "0")]).kind == "SEMVER"
+
+
+def test_every_installed_version_of_a_package_is_checked(tmp_path: Path):
+    """환경마다 다른 버전을 고정한 잠금 파일은 버전마다 따로 대조한다"""
+    (tmp_path / "uv.lock").write_text('[[package]]\nname = "demo"\nversion = "1.0.0"\n\n[[package]]\nname = "demo"\nversion = "2.0.0"\n', encoding="utf-8")
+    db = AdvisoryDb()
+    db.add(parse_advisory(advisory("GHSA-x", "demo", [{"introduced": "0"}, {"fixed": "2.0.0"}])))
+    findings, _ = analyze(parse_lock(tmp_path / "uv.lock"), db)
+    assert [f.version for f in findings] == ["1.0.0"]
+
+
+def test_unreadable_range_boundary_is_undetermined():
+    affected = parse_advisory(advisory("GHSA-y", "demo", [{"introduced": "not-a-version"}, {"fixed": "2.0.0"}], ecosystem="npm")).affected[0]
+    assert is_affected(affected, "1.0.0") is None
+
+
+def test_maven_major_upgrade_is_not_called_a_same_major_update():
+    db = AdvisoryDb()
+    db.add(parse_advisory(advisory("GHSA-z", "g:a", [{"introduced": "0"}, {"fixed": "3.0.0"}], ecosystem="Maven")))
+    lock = LockInfo("pom.xml", "pom.xml", "Maven", [Package("Maven", "g:a", "2.17.1", direct=True)], {"versions": True})
+    assert analyze(lock, db)[0][0].fix_boundary_same_major is False

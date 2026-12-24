@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from iron_laws.core.ledger import FAMILY_RULES
 from iron_laws.core.models import Severity
 from iron_laws.core.support_matrix import build_support_matrix
+from iron_laws.core.textlines import split_lines
 from iron_laws.rules.base import BaseRule
 
 SEVERITY_ORDER = [Severity.LOW, Severity.MEDIUM, Severity.HIGH, Severity.CRITICAL]
@@ -174,7 +175,7 @@ def extract_directives(text: str) -> list[Directive]:
     """마크다운 지침에서 지시 문장을 줄 단위로 뽑아 대응 규칙을 붙인다. 코드 블록과 제목은 건너뛴다."""
     found: list[Directive] = []
     fenced = False
-    for number, raw in enumerate(text.splitlines(), start=1):
+    for number, raw in enumerate(split_lines(text), start=1):
         line = raw.strip()
         if line.startswith(("```", "~~~")):
             fenced = not fenced

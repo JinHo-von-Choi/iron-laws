@@ -139,10 +139,10 @@ def is_affected(affected: Affected, version_text: str) -> bool | None:
         return None if (usable or affected.versions) else False
     if not usable:
         return None if any(r.kind == "GIT" for r in affected.ranges) else False
-    for r in usable:
-        if _in_range(affected.ecosystem, r, version):
-            return True
-    return False
+    if any(_in_range(affected.ecosystem, r, version) for r in usable):
+        return True
+    unreadable = any(not event_version_ok(affected.ecosystem, e) for r in usable for e in r.events)
+    return None if unreadable else False  # 읽지 못한 경계가 있으면 영향이 없다고 단정하지 않는다
 
 
 def _in_range(ecosystem: str, r: Range, version) -> bool:

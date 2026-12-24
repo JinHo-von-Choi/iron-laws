@@ -18,7 +18,7 @@ import logging
 import os
 import re
 import subprocess
-import tempfile
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -28,6 +28,7 @@ from iron_laws.core.git_safe import run_git
 from iron_laws.core.hook_protocol import AGENTS as AGENTS
 from iron_laws.core.hook_protocol import HookResult as HookResult
 from iron_laws.core.models import Confidence, Severity, Violation
+from iron_laws.core.safe_files import private_temp_dir, replace_text
 
 if TYPE_CHECKING:
     from iron_laws.core.config import IronLawsConfig
@@ -39,6 +40,7 @@ STOP_EVENTS = {"stop"}
 START_EVENTS = {"sessionstart"}
 PATCH_FILE_RE = re.compile(r"^\*\*\* (?:Add File|Update File|Move to): (.+?)\s*$", re.MULTILINE)
 MAX_RECORDED_FILES = 200
+STATE_DAYS = 7
 MAX_START_TEXT = 8000
 CURSOR_FOLLOWUP_LIMIT = 3
 BASELINE_NAME = ".iron-laws-baseline.json"
@@ -110,11 +112,24 @@ def parse_event(payload: dict, forced: str | None = None) -> HookEvent:
     return HookEvent("edit", session, cwd, files)
 
 
+def _state_dir() -> Path:
+    """세션 상태를 두는 임시 폴더. 다른 사용자가 먼저 만들어 둔 폴더면 OSError를 낸다."""
+    return private_temp_dir(f"iron-laws-hook-{getattr(os, 'getuid', lambda: 0)()}")
+
+
 def _state_file(agent: str, session: str) -> Path:
-    user = getattr(os, "getuid", lambda: 0)()
-    directory = Path(tempfile.gettempdir()) / f"iron-laws-hook-{user}"
-    directory.mkdir(mode=0o700, exist_ok=True)
-    return directory / f"{agent}-{hashlib.sha256(session.encode('utf-8')).hexdigest()[:16]}.json"
+    return _state_dir() / f"{agent}-{hashlib.sha256(session.encode('utf-8')).hexdigest()[:16]}.json"
+
+
+def _prune_state(directory: Path) -> None:
+    """STATE_DAYS일 넘게 쓰지 않은 세션의 상태 파일과 함수 색인을 지운다"""
+    limit = time.time() - STATE_DAYS * 86400
+    for entry in directory.glob("*.json"):
+        try:
+            if entry.lstat().st_mtime < limit:
+                entry.unlink()
+        except OSError as exc:
+            logger.debug("오래된 훅 상태 파일을 지우지 못했습니다: %s", exc)
 
 
 def recorded_files(agent: str, session: str) -> list[Path]:
@@ -127,12 +142,12 @@ def recorded_files(agent: str, session: str) -> list[Path]:
 
 
 def record_files(agent: str, session: str, files: list[Path]) -> None:
-    """세션에서 편집한 파일을 임시 폴더에 기록한다. 프로젝트 안에는 아무것도 쓰지 않는다."""
-    current = recorded_files(agent, session)
-    known = {p.as_posix() for p in current}
-    merged = current + [f for f in files if f.as_posix() not in known]
+    """세션에서 편집한 파일을 편집한 순서대로 임시 폴더에 기록한다. 다시 편집한 파일은 끝으로 옮긴다(종료 점검은 마지막 파일들을 본다).
+    프로젝트 안에는 아무것도 쓰지 않는다."""
+    latest = {f.as_posix() for f in files}
+    merged = [p.as_posix() for p in recorded_files(agent, session) if p.as_posix() not in latest] + list(dict.fromkeys(f.as_posix() for f in files))
     try:
-        _state_file(agent, session).write_text(json.dumps([p.as_posix() for p in merged[-MAX_RECORDED_FILES:]]), encoding="utf-8")
+        replace_text(_state_file(agent, session), json.dumps(merged[-MAX_RECORDED_FILES:]))
     except OSError as exc:
         logger.debug("훅 상태 파일을 쓰지 못했습니다: %s", exc)
         return
@@ -247,7 +262,11 @@ def build_session_index(agent: str, session: str, cwd: Path) -> None:
 
 def _first_time(agent: str, session: str, keys: list[str]) -> list[str]:
     """keys 가운데 이번 세션에서 아직 알리지 않은 것. 돌려준 것은 알린 것으로 적어 둔다"""
-    seen_file = _state_file(agent, session).with_suffix(".notes.json")
+    try:
+        seen_file = _state_file(agent, session).with_suffix(".notes.json")
+    except OSError as exc:
+        logger.debug("훅 상태 폴더를 쓰지 못해 알린 기록 없이 알립니다: %s", exc)
+        return keys
     try:
         seen = set(json.loads(seen_file.read_text(encoding="utf-8")))
     except (OSError, ValueError):  # iron-laws: ignore[IL-301] 알린 기록이 없으면 처음 알리는 것으로 본다
@@ -255,7 +274,7 @@ def _first_time(agent: str, session: str, keys: list[str]) -> list[str]:
     fresh = [key for key in keys if key not in seen]
     if fresh:
         try:
-            seen_file.write_text(json.dumps(sorted(seen.union(fresh))), encoding="utf-8")
+            replace_text(seen_file, json.dumps(sorted(seen.union(fresh))))
         except OSError as exc:
             logger.debug("알린 기록을 쓰지 못했습니다: %s", exc)
     return fresh
@@ -280,7 +299,11 @@ def duplicate_notes(agent: str, session: str, files: list[Path], threshold: Seve
     from iron_laws.core import hook_index
     from iron_laws.core.gating import blocks, stage_policy
 
-    index = hook_index.load(_index_file(agent, session))
+    try:
+        index = hook_index.load(_index_file(agent, session))
+    except OSError as exc:
+        logger.debug("훅 상태 폴더를 쓰지 못해 새 중복을 알리지 않습니다: %s", exc)
+        return ""
     if index is None:
         return ""
     hints: dict[str, str] = {}
@@ -405,8 +428,13 @@ def handle(agent: str, payload: dict, threshold: Severity, limit: int, forced: s
     if event.kind == "ignore":
         return HookResult()
     if event.kind == "start":
-        build_session_index(agent, event.session, event.cwd)
-        text = start_text(event.cwd, threshold)
+        try:
+            _prune_state(_state_dir())
+            build_session_index(agent, event.session, event.cwd)
+            unusable = ""
+        except OSError as exc:
+            unusable = f"오철칙: 임시 폴더에 세션 상태를 저장하지 못해, 종료 직전 점검과 새 중복 알림을 하지 않습니다({display_text(str(exc))}).\n"
+        text = unusable + start_text(event.cwd, threshold)
         return _respond(agent, "start", text, event) if text else HookResult()
     if event.kind == "stop":
         if event.continuing:

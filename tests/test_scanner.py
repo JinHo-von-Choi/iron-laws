@@ -107,3 +107,10 @@ def test_fail_on_low_fails_when_only_low_violations_exist(tmp_path: Path):
 def test_fail_on_medium_passes_when_only_low_violations_exist(tmp_path: Path):
     report = _scan_with_low_rule(tmp_path, Severity.MEDIUM)
     assert report.summary.is_passed is True
+
+
+def test_line_numbers_count_only_newlines(tmp_path: Path):
+    """폼피드나 U+2028이 있어도 줄 번호가 편집기와 같다"""
+    (tmp_path / "a.py").write_text("# 머리말 \f 하나 \u2028 둘\nimport os\nfrom flask import request\n\ndef f():\n    os.system(request.args['c'])\n", encoding="utf-8")
+    hits = [v for v in AuditScanner(tmp_path).scan().violations if v.rule_id == "IL-504"]
+    assert [(v.line_number, "os.system" in v.snippet) for v in hits] == [(6, True)]

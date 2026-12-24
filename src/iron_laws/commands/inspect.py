@@ -538,7 +538,11 @@ def habits_command(
     sources = scanner._read_sources()
     lines = sum(len(s.lines) for s in sources if s.lang is not None)
     report = scanner.scan()
-    rows = append(history, snapshot(report, lines))
+    try:
+        rows = append(history, snapshot(report, lines))
+    except OSError as e:
+        err.print(f"[bold red]기록 오류: {escape(str(e))}[/bold red]")
+        raise typer.Exit(2) from e
     data = trend(rows)
     if fmt == "json":
         typer.echo(json.dumps({"records": len(rows), "trend": data}, ensure_ascii=False, indent=2))

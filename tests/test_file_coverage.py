@@ -5,6 +5,7 @@
 """
 
 import json
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -134,3 +135,15 @@ def test_git_and_go_are_not_taken_from_the_scanned_project(tmp_path: Path):
         if shutil.which(name):
             assert _tool(name, tmp_path) == shutil.which(name)  # 점검 대상이 넣어 둔 실행 파일을 쓰지 않는다
     assert _tool("tsc", tmp_path) == str(bin_dir / "tsc")  # tsc는 프로젝트에 설치한 컴파일러를 쓴다
+
+
+def test_special_files_in_the_project_are_not_read(tmp_path: Path):
+    """소스 이름을 단 장치 링크나 FIFO가 있어도 점검이 끝나고, 점검하지 못한 파일로 남는다"""
+    root = tmp_path / "proj"
+    root.mkdir()
+    (root / "ok.py").write_text("x = 1\n", encoding="utf-8")
+    (root / "zero.py").symlink_to("/dev/zero")
+    os.mkfifo(root / "pipe.py")
+    report = AuditScanner(root).scan()
+    assert report.summary.scan_status != "complete"
+    assert {"zero.py", "pipe.py"} <= {d.file_path for d in report.diagnostics}

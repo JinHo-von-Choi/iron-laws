@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from xml.etree import ElementTree
 
+from iron_laws.core.textlines import split_lines
 from iron_laws.deps.versions import normalize_name
 
 REQ_LINE = re.compile(r"^\s*+([A-Za-z0-9][A-Za-z0-9._-]*)\s*+(?:\[[^\]]*\])?\s*+==\s*([A-Za-z0-9.!+_-]+)")
@@ -132,7 +133,7 @@ def parse_version_catalog(text: str) -> list[MavenDependency]:
     data = tomllib.loads(text)
     versions = {k: str(v) for k, v in (data.get("versions") or {}).items() if isinstance(v, str | int | float)}
     out: list[MavenDependency] = []
-    lines = text.splitlines()
+    lines = split_lines(text)
     for alias, spec in (data.get("libraries") or {}).items():
         line = next((i for i, row in enumerate(lines, start=1) if re.match(rf"\s*{re.escape(alias)}\s*=", row)), 1)
         if isinstance(spec, str):

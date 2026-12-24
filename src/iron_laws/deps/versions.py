@@ -65,6 +65,10 @@ MAVEN_QUALIFIERS = {"alpha": 1, "a": 1, "beta": 2, "b": 2, "milestone": 3, "m": 
 class MavenVersion:
     items: tuple[tuple[int, int, str], ...]
 
+    @property
+    def major(self) -> int:
+        return self.items[0][1] if self.items and self.items[0][0] == 1 else 0
+
     def __lt__(self, other: "MavenVersion") -> bool:
         pad = (0, MAVEN_QUALIFIERS[""], "")
         size = max(len(self.items), len(other.items))

@@ -21,7 +21,7 @@ from typing import Any, NamedTuple
 from iron_laws.core.git_safe import run_git
 from iron_laws.core.redaction import limit, redact_text
 from iron_laws.verify.harness_template import HARNESS_SOURCE
-from iron_laws.verify.patchfile import apply_env
+from iron_laws.verify.patchfile import apply_env, patch_lines
 from iron_laws.verify.receipt import CheckResult, CheckState
 from iron_laws.verify.regression_spec import RegressionSpec, load_spec
 from iron_laws.verify.runner import RunLimits, Runner
@@ -31,6 +31,7 @@ HARNESS_DIR = "_iron_laws_harness"
 RESULT_PREFIX = "IRON_LAWS_RESULT "
 MAX_MUTANTS = 8
 REPEATS = 3
+SECTION_START_RE = re.compile(r"diff --git |--- (?:a/|/dev/null)")
 STATEMENT_START_RE = re.compile(r"^\s*(?:def|class|if|elif|else|for|while|try|except|finally|with|@|import|from|return|raise|assert|pass|#)\b|^\s*(?:#|@)")
 # ---------------------------------------------------------------------------
 # harness 실행과 결과 해석
@@ -125,18 +126,20 @@ class Mutant:
 
 def split_hunks(patch_text: str, target_file: str) -> list[tuple[str, str]]:
     """target_file에 대한 patch를 hunk 하나짜리 patch로 쪼갠다. (설명, patch 본문) 목록. `diff --git` 형식과 일반 unified diff를 모두 받는다."""
-    sections = re.split(r"(?m)^(?=diff --git |--- (?:a/|/dev/null))", patch_text)
+    sections: list[list[tuple[str, bool]]] = [[]]
+    for line, in_body in patch_lines(patch_text):
+        if not in_body and SECTION_START_RE.match(line):
+            sections.append([])
+        sections[-1].append((line + "\n", in_body))
     hunks: list[tuple[str, str]] = []
     seen: set[str] = set()
     for section in sections:
-        if not section.strip():
-            continue
-        lines = section.splitlines(keepends=True)
-        plus = next((line for line in lines if line.startswith("+++ ")), "")
+        lines = [line for line, _ in section]
+        plus = next((line for line, in_body in section if not in_body and line.startswith("+++ ")), "")
         header_text = "".join(lines[:4])
         if f"b/{target_file}" not in plus and f"b/{target_file}" not in header_text:
             continue
-        first_hunk = next((i for i, line in enumerate(lines) if line.startswith("@@")), None)
+        first_hunk = next((i for i, (line, in_body) in enumerate(section) if not in_body and line.startswith("@@")), None)
         if first_hunk is None:
             continue
         header = "".join(lines[:first_hunk])
@@ -145,8 +148,8 @@ def split_hunks(patch_text: str, target_file: str) -> list[tuple[str, str]]:
             continue
         seen.add(key)
         current: list[str] = []
-        for line in lines[first_hunk:]:
-            if line.startswith("@@") and current:
+        for line, in_body in section[first_hunk:]:
+            if not in_body and line.startswith("@@") and current:
                 hunks.append((current[0].strip(), header + "".join(current)))
                 current = []
             current.append(line)
@@ -184,9 +187,9 @@ def build_mutants(candidate: Path, patch_text: str, target_file: str, work: Path
     # (b) patch가 추가한 단순 문장을 하나씩 지운다(pass로 대체)
     added: list[str] = []
     for _desc, hunk_patch in split_hunks(patch_text, target_file):
-        for line in hunk_patch.splitlines():
-            if line.startswith("+") and not line.startswith("+++"):
-                text = line[1:]
+        for line, in_body in patch_lines(hunk_patch):
+            if in_body and line.startswith("+"):
+                text = line[1:].rstrip("\r")
                 if text.strip() and not STATEMENT_START_RE.match(text) and not text.rstrip().endswith(":"):
                     added.append(text)
     target_text = (candidate / target_file).read_text(encoding="utf-8")

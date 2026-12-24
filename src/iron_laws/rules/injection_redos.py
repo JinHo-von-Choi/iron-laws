@@ -67,6 +67,7 @@ def _php_pattern(raw: str) -> tuple[str, int] | None:
 
 
 class RegexDosRule(BaseRule):
+    version = 2
     rule_id = "IL-536"
     name = "정규 표현식 서비스 거부(ReDoS) 후보 탐지"
     iron_law = IronLaw.LAW_5

@@ -44,6 +44,7 @@ class ProjectIndex:
     # 함수 노드가 아니라 (파일, 함수 시작 위치)를 캐시한다. 구문 트리는 메모리 절약을 위해 버렸다가 다시 만들므로
     # 노드를 그대로 두면 버린 트리를 해석하게 된다
     _resolve_cache: dict[tuple[str, str, int], tuple[list[tuple[str, int]], str | None]] = field(default_factory=dict)
+    url_variables: dict[tuple[str, str], dict[str, str]] | None = None  # Django: (뷰 파일, 뷰 이름) → 경로 변수. 처음 쓸 때 만든다
     caller_cache: dict = field(default_factory=dict)  # 호출자 지도를 만들 때 쓰는 해석 결과. 상한 없이 해석하므로 _resolve_cache와 섞지 않는다
     _remaining: int | None = None  # None이면 진행 중인 관심 지점이 없다
     exhausted: bool = False

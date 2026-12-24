@@ -30,6 +30,7 @@ from iron_laws.engine.c_syntax import base_variable
 from iron_laws.engine.languages import C_FAMILY, Lang
 from iron_laws.engine.source import SourceFile
 from iron_laws.engine.taint.constants import condition_value, switch_case_index, switch_selector
+from iron_laws.engine.taint.framework_params import route_seeds, segments_ignored
 from iron_laws.engine.taint.nodes import (
     CASE_TYPES,
     CHAIN_TYPES,
@@ -84,7 +85,7 @@ def _analysis(src: SourceFile, scope: Node, cli: bool, seeds: frozenset[str], ct
     앞서 무엇을 분석했는지와 무관하게 같은 결과를 낸다. 예산이 바닥났거나 바깥 함수의 재귀를 끊은 결과는 캐시하지 않는다.
     문맥(SQL·셸·경로 등)은 정제 함수 이름을 판정할 때만 쓰인다. 그래서 만난 이름의 판정이 모두 같은 문맥끼리는 결과를 나눠 쓴다."""
     cache = src.__dict__.setdefault("_taint_cache", {})
-    key = (scope.id, cli, seeds, ctx is Ctx.ANY, state.DEPTH, sources._EXTRA_KIND, sanitizers.CUSTOM_KIND)
+    key = (scope.id, cli, seeds, ctx is Ctx.ANY, state.DEPTH, sources._EXTRA_KIND, sanitizers.CUSTOM_KIND, segments_ignored())
     bit = CONTEXT_BITS.get(ctx, ALL_CONTEXTS)
     index = xfile.get_index()
     entries = cache.setdefault(key, [])
@@ -398,7 +399,7 @@ class _Flow:
 
     # -- 진입점 --
     def run(self) -> Analysis:
-        initial = frozenset(self.seeds) | self._annotated()
+        initial = frozenset(self.seeds) | self._annotated() | route_seeds(self.src, self.scope)
         self.before[self.scope.id] = initial
         is_function = self.scope.type in self.fn_types
         if is_function:

@@ -68,7 +68,7 @@ def _receiver_type(text: str, callee: str) -> str | None:
 
 
 class GetStateChangeRule(AiRule):
-    version = 2  # 요청 값이 아닌 세션 값 저장, 메모리 안 계산 객체의 create·update 호출을 상태 변경으로 보지 않는다
+    version = 3  # 요청 값이 아닌 세션 값 저장, 메모리 안 계산 객체의 create·update 호출을 상태 변경으로 보지 않는다
     rule_id = "AI-124"
     name = "상태 변경·권한 전환을 GET 요청으로 처리"
     iron_law = IronLaw.LAW_5
@@ -111,6 +111,7 @@ class GetStateChangeRule(AiRule):
 
 
 class UnboundedPageSizeRule(AiRule):
+    version = 2
     rule_id = "AI-125"
     name = "요청 값으로 정한 조회 건수에 상한 없음"
     iron_law = IronLaw.LAW_5

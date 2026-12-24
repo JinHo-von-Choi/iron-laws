@@ -80,7 +80,7 @@ JAVA_FILE_ACCESS = Sink.of(
 
 
 class PathTraversalRule(SinkRule):
-    version = 6
+    version = 7
     rule_id = "IL-502"
     taint_ctx = Ctx.PATH
     name = "경로 조작 및 자원 삽입 (Path Traversal) 탐지"
@@ -618,7 +618,11 @@ class PathTraversalRule(SinkRule):
 
     def entry_guard(self, src: SourceFile, call: Call, arg: Node) -> str | None:
         """도우미 함수로 넘기는 경로가 호출하는 곳에서 구분자 없는 접두사 비교만 거쳤으면, 싱크 앞의 같은 검사처럼 확인 필요로 낮춘다"""
-        return self.WEAK_PREFIX_REASON if self._confinement(src, call, arg) == "weak" else None
+        if self._confinement(src, call, arg) == "weak":
+            return self.WEAK_PREFIX_REASON
+        return self.SEGMENT_REASON if self.segment_only(src, arg) else None
+
+    SEGMENT_REASON = "이 경로 변수는 라우터가 `/`를 받지 않아 다른 폴더의 파일을 지정하기 어렵습니다. `..`나 역슬래시를 넣어도 안전한지 확인이 필요합니다."
 
     def guard_verdict(self, src: SourceFile, call: Call, arg: Node, facts: dict[str, PassFacts]) -> str | None:
         """숫자 형식 검사는 지적하지 않는다. `..`를 막고 경로 앞에 고정 기준 폴더가 붙거나,
@@ -635,14 +639,14 @@ class PathTraversalRule(SinkRule):
         if file_access and not java_file_origins(src, arg):
             return "선언 타입은 java.io.File입니다. 실제 객체의 구현과 파일 접근 동작을 확인하십시오."
         if not facts:
-            return None
+            return self.SEGMENT_REASON if self.segment_only(src, arg) else None
         if all(f.digits for f in facts.values()):
             return self.GUARD_SKIP
         if all(any(".." in b for b in f.blocked) for f in facts.values()):
             blocked_slash = all("/" in f.blocked or "\\" in f.blocked for f in facts.values())
             if self._fixed_base(src, arg, set(facts), blocked_slash):
                 return self.guard_reason(facts)
-        return None
+        return self.SEGMENT_REASON if self.segment_only(src, arg) else None
 
     def skip_hit(self, src: SourceFile, call: Call, arg: Node, flow: Flow) -> bool:
         text = _context_text(src, arg)
@@ -689,7 +693,7 @@ class PathTraversalRule(SinkRule):
 
 
 class UploadFilenameRule(SinkRule):
-    version = 2
+    version = 3
     rule_id = "IL-513"
     taint_ctx = Ctx.PATH
     name = "위험한 형식 파일 업로드 (클라이언트 파일명 사용)"

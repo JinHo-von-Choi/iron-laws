@@ -22,6 +22,8 @@ from iron_laws.engine.taint import (
 )
 from iron_laws.engine.xfile_python import imports, qualified_name
 from iron_laws.rules.base import BaseRule
+from iron_laws.rules.guards import PassFacts
+from iron_laws.rules.http_clients import REQUEST_METHODS, is_http_client
 from iron_laws.rules.injection_common import (
     ESCAPER_RE,
     SinkRule,
@@ -41,11 +43,12 @@ from iron_laws.rules.sinks import (
     cs_response_receiver,
     looks_like_browser_script,
 )
+from iron_laws.rules.url_shape import host_decided, is_route_address
 from iron_laws.standards import mois_ref
 
 
 class XssRule(BaseRule):
-    version = 3
+    version = 4
     rule_id = "IL-505"
     name = "크로스사이트 스크립트(XSS) 탐지"
     iron_law = IronLaw.LAW_5
@@ -356,7 +359,7 @@ class XssRule(BaseRule):
 
 
 class SsrfRule(SinkRule):
-    version = 2
+    version = 3
     rule_id = "IL-506"
     taint_ctx = Ctx.URL
     name = "서버사이드 요청 위조(SSRF) 탐지"
@@ -367,7 +370,8 @@ class SsrfRule(SinkRule):
     dynamic_is_finding = False
     tainted_message = "외부 입력이 {callee}의 대상 주소로 쓰입니다. 허용 도메인 목록으로 제한하십시오."
     sinks = [
-        Sink.of(PY, r"^(requests\.\w+|httpx\.\w+|urllib\.request\.urlopen|urlopen|urllib3\.\w+|aiohttp\.\w+|session\.\w+|client\.(get|post|request|put|delete)|http\.client\.\w+)$", None),
+        Sink.of(PY, r"^(requests\.\w+|httpx\.\w+|urllib\.request\.urlopen|urlopen|urllib3\.\w+|aiohttp\.\w+|http\.client\.\w+)$", None),
+        Sink.of(PY, REQUEST_METHODS, None, receiver=is_http_client),
         Sink.of(JS, r"^(fetch|axios(\.\w+)?|got(\.\w+)?|request|needle\.\w+|https?\.(get|request)|superagent\.\w+|undici\.\w+|\$http\.\w+|ky(\.\w+)?)$", None),
         Sink.of(JAVA, r"^(newURL|newURI|URI\.create|newHttpGet|newHttpPost)$|(?i:rest\w*|template)\.(getForObject|getForEntity|postForObject|postForEntity|exchange)$", None),
         Sink.of(CS, r"^newUri$|WebRequest\.Create$|(?i:http\w*|client\w*|webclient|request\w*)\.(GetAsync|PostAsync|GetStringAsync|GetByteArrayAsync|SendAsync|DownloadString|DownloadFile|DownloadData)$", None),
@@ -383,8 +387,8 @@ class SsrfRule(SinkRule):
         """요청 본문·헤더가 아니라 접속 대상이 되는 인자(위치 인자와 url 키워드)만 고른다."""
         callee = call.callee
         index = 0
-        if src.lang is Lang.PYTHON and callee.endswith(".request"):
-            index = 1  # requests.request(method, url)
+        if src.lang is Lang.PYTHON and callee.endswith((".request", ".stream")):
+            index = 1  # requests.request(method, url), httpx.stream(method, url)
         elif src.lang in JS_FAMILY and re.search(r"(^|\.)request$", callee) and len(call.args) >= 2 and call.args[0].type == "string":
             index = 1  # needle.request(method, url)
         elif src.lang is Lang.GO:
@@ -423,13 +427,19 @@ class SsrfRule(SinkRule):
             return True
         if call.callee.endswith((".get", ".post")) and src.lang is Lang.RUST and "reqwest" not in src.text:
             return True
-        if call.callee.startswith("session.") and src.lang is Lang.PYTHON and "requests" not in src.text:
-            return True
         return False
+
+    FIXED_HOST_REASON = "주소의 호스트는 코드가 정하고 외부 입력은 그 뒤의 경로나 쿼리에만 들어갑니다. 입력에 든 `../`로 다른 API를 부를 수 있는지 확인이 필요합니다."
+
+    def guard_verdict(self, src: SourceFile, call: Call, arg: Node, facts: dict[str, PassFacts]) -> str | None:
+        return self.FIXED_HOST_REASON if host_decided(src, arg) else None
+
+    def entry_guard(self, src: SourceFile, call: Call, arg: Node) -> str | None:
+        return self.FIXED_HOST_REASON if host_decided(src, arg) else None
 
 
 class OpenRedirectRule(SinkRule):
-    version = 3
+    version = 4
     rule_id = "IL-507"
     taint_ctx = Ctx.URL
     name = "신뢰되지 않는 URL로 자동접속(오픈 리다이렉트) 탐지"
@@ -463,6 +473,20 @@ class OpenRedirectRule(SinkRule):
             return []
         return super().select_args(src, call, sink)
 
+    FIXED_HOST_REASON = "이동할 호스트는 코드가 정하고 외부 입력은 그 뒤의 경로나 쿼리에만 들어갑니다. 의도한 화면으로만 보내는지 확인이 필요합니다."
+    SEGMENT_REASON = "이 경로 변수는 라우터가 `/`를 받지 않아 다른 사이트의 주소를 담기 어렵습니다. 이동할 주소를 어떻게 만드는지 확인이 필요합니다."
+
+    def skip_hit(self, src: SourceFile, call: Call, arg: Node, flow: Flow) -> bool:
+        return is_route_address(src, arg)
+
+    def guard_verdict(self, src: SourceFile, call: Call, arg: Node, facts: dict[str, PassFacts]) -> str | None:
+        return self.entry_guard(src, call, arg)
+
+    def entry_guard(self, src: SourceFile, call: Call, arg: Node) -> str | None:
+        if host_decided(src, arg):
+            return self.FIXED_HOST_REASON
+        return self.SEGMENT_REASON if self.segment_only(src, arg) else None
+
     def check(self, src: SourceFile) -> list[Violation]:
         found = super().check(src)
         if src.lang is Lang.PHP:
@@ -483,7 +507,7 @@ class OpenRedirectRule(SinkRule):
 
 
 class HeaderInjectionRule(SinkRule):
-    version = 3
+    version = 4
     rule_id = "IL-511"
     taint_ctx = Ctx.HEADER
     name = "HTTP 응답분할(헤더 삽입) 탐지"

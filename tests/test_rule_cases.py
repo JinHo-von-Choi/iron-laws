@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+from iron_laws.core.scanner import AuditScanner
 from tests.helpers import lines_of
 
 
@@ -23,6 +24,16 @@ def _jwt(payload: dict) -> str:
 
 SERVICE_ROLE_JWT = _jwt({"role": "service_role", "iss": "supabase"})
 ANON_JWT = _jwt({"role": "anon", "iss": "supabase"})
+
+FASTAPI = "from enum import Enum\nfrom typing import Annotated, Literal\nfrom uuid import UUID\nfrom fastapi import Depends, FastAPI, Query\nfrom pydantic import BaseModel\napp = FastAPI()\nclass Kind(str, Enum):\n    a = 'a'\nclass Item(BaseModel):\n    name: str\n    count: int\n"
+DJANGO_URLS = "from django.urls import path, re_path\nfrom . import views\nurlpatterns = [\n    path('f/<path:name>', views.read),\n    path('n/<int:number>', views.numbered),\n    re_path(r'^c/(?P<name>.*)$', views.Reader.as_view()),\n]\n"
+NEST = "import { Controller, Get, Param, ParseIntPipe, Query } from '@nestjs/common';\nimport * as fs from 'fs';\n@Controller()\nexport class FileController {\n  @Get()\n"
+
+
+def _fastapi(params: str, body: str, route: str = "/x") -> dict[str, str]:
+    """14번째 줄에 body가 놓이는 FastAPI 라우트"""
+    return {"a.py": f'{FASTAPI}@app.post("{route}")\nasync def h({params}):\n    {body}\n'}
+
 
 # (사례 이름, 규칙 ID, {파일: 내용}, 기대 위치 {파일: [줄 번호]}) - 빈 dict는 지적 없음을 뜻한다
 CASES: list[tuple[str, str, dict[str, str], dict[str, list[int]]]] = [
@@ -100,7 +111,26 @@ CASES: list[tuple[str, str, dict[str, str], dict[str, list[int]]]] = [
     ("xss-php-escaped", "IL-505", {"a.php": '<?php\necho htmlspecialchars($_GET["q"]);\n'}, {}),
     ("xss-java-writer", "IL-505", {"A.java": 'class A {\n  void m(HttpServletRequest request, HttpServletResponse response) throws Exception {\n    response.getWriter().println("<p>" + request.getParameter("q") + "</p>");\n  }\n}\n'}, {"A.java": [3]}),
     ("xss-jsx-dangerous", "IL-505", {"a.jsx": "export const C = ({html}) => <div dangerouslySetInnerHTML={{__html: html}} />;\n"}, {"a.jsx": [1]}),
+    # ---- 라우트 함수의 매개변수로 받는 외부 입력
+    ("param-fastapi-query-path", "IL-502", _fastapi("q: str", "return open(q)"), {"a.py": [14]}),
+    ("param-fastapi-optional-sql", "IL-501", _fastapi("q: str | None = Query(None)", "cur.execute(f\"SELECT * FROM t WHERE n = '{q}'\")"), {"a.py": [14]}),
+    ("param-fastapi-model-command", "IL-504", _fastapi("item: Item", "os.system('ls ' + item.name)"), {"a.py": [14]}),
+    ("param-fastapi-dict-ssrf", "IL-506", _fastapi("item: dict", "return requests.get(item['url'])"), {"a.py": [14]}),
+    ("param-fastapi-int", "IL-502", _fastapi("q: int, u: UUID", "return open(f'{q}-{u}')"), {}),
+    ("param-fastapi-enum", "IL-502", _fastapi("q: Kind, r: Literal['a', 'b']", "return open(q.value + r)"), {}),
+    ("param-fastapi-model-int", "IL-502", _fastapi("item: Item", "return open(f'{item.count}.txt')"), {}),
+    ("param-fastapi-depends", "IL-502", _fastapi("q: str = Depends(folder), r: Annotated[str, Depends(folder)] = ''", "return open(q + r)"), {}),
+    ("param-fastapi-pattern", "IL-502", _fastapi("q: str = Query(pattern='^(asc|desc)$')", "return open(q)"), {}),
+    ("param-flask-path", "IL-502", {"a.py": 'from flask import Flask\napp = Flask(__name__)\n@app.route("/f/<path:name>/<int:n>")\ndef h(name, n):\n    open(f"{n}.txt")\n    return open(name).read()\n'}, {"a.py": [6]}),
+    ("param-django-views", "IL-502", {"app/urls.py": DJANGO_URLS, "app/views.py": "class Reader(View):\n    def get(self, request, *args, **kwargs):\n        return open(self.kwargs['name'])\ndef read(request, name):\n    return open(name)\ndef numbered(request, number):\n    return open(f'{number}.txt')\ndef helper(request, name):\n    return open(name)\n"}, {"app/views.py": [3, 5]}),
+    ("param-nest-query", "IL-502", {"a.controller.ts": NEST + "  f(@Query('n') n: string) { return fs.readFileSync(n); }\n}\n"}, {"a.controller.ts": [6]}),
+    ("param-nest-int", "IL-502", {"a.controller.ts": NEST + "  f(@Param('n', ParseIntPipe) n: number) { return fs.readFileSync(`${n}.txt`); }\n}\n"}, {}),
     # ---- IL-506 SSRF / IL-507 리다이렉트
+    ("ssrf-py-client-with", "IL-506", {"a.py": 'import httpx\nasync def h(request):\n    async with httpx.AsyncClient() as c:\n        await c.stream("GET", request.args["u"])\n        return await c.post("https://api.service.io/x", json=request.args["u"])\n'}, {"a.py": [4]}),
+    ("ssrf-py-client-attribute", "IL-506", {"a.py": 'import requests\nclass S:\n    def __init__(self, http=None):\n        self.http = http or requests.Session()\n    def h(self, request):\n        return self.http.get(request.args["u"])\n'}, {"a.py": [6]}),
+    ("ssrf-py-client-factory", "IL-506", {"a.py": 'import aiohttp\n_shared = None\ndef shared():\n    global _shared\n    _shared = _shared or aiohttp.ClientSession()\n    return _shared\nasync def h(request):\n    await _shared.get(request.args["u"])\n    return await shared().get(request.args["u"])\n'}, {"a.py": [8, 9]}),
+    ("ssrf-py-cache-client", "IL-506", {"a.py": 'import redis\nimport requests\nclient = redis.Redis()\ndef h(request):\n    return client.get(request.args["k"])\n'}, {}),
+    ("redirect-py-route-name", "IL-507", {"a.py": 'from django.urls import reverse\nfrom flask import redirect, url_for\ndef h(request):\n    if request.args.get("a"):\n        return redirect(url_for("user", name=request.args["n"]))\n    return redirect(reverse("user", args=[request.args["n"]]))\n'}, {}),
     ("ssrf-py", "IL-506", {"a.py": 'def h():\n    requests.get(request.args["url"])\n'}, {"a.py": [2]}),
     ("ssrf-py-const", "IL-506", {"a.py": 'def h():\n    requests.get("https://api.service.io/x")\n'}, {}),
     ("ssrf-js", "IL-506", {"a.js": "function f(req) {\n  fetch(req.query.url);\n}\n"}, {"a.js": [2]}),
@@ -113,6 +143,7 @@ CASES: list[tuple[str, str, dict[str, str], dict[str, list[int]]]] = [
     # ---- IL-508 LDAP / IL-509 XXE / IL-510 CSRF / IL-511 / IL-512 / IL-513
     ("ldap-py", "IL-508", {"a.py": 'def h():\n    conn.search_s(base, SCOPE, "(uid=" + request.form["u"] + ")")\n'}, {"a.py": [2]}),
     ("ldap-py-const", "IL-508", {"a.py": 'def h():\n    conn.search_s(base, SCOPE, "(uid=admin)")\n'}, {}),
+    ("ldap-py-keyword-search", "IL-508", {"a.py": 'def h():\n    payload = dict(q=request.form["q"])\n    return index.search(payload)\n'}, {}),
     ("xxe-java", "IL-509", {"A.java": "class A {\n  void m() throws Exception {\n    var f = DocumentBuilderFactory.newInstance();\n  }\n}\n"}, {"A.java": [3]}),
     ("xxe-java-hardened", "IL-509", {"A.java": 'class A {\n  void m() throws Exception {\n    var f = DocumentBuilderFactory.newInstance();\n    f.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);\n  }\n}\n'}, {}),
     ("xxe-py", "IL-509", {"a.py": "p = etree.XMLParser(resolve_entities=True)\n"}, {"a.py": [1]}),
@@ -122,6 +153,7 @@ CASES: list[tuple[str, str, dict[str, str], dict[str, list[int]]]] = [
     ("header-java", "IL-511", {"A.java": 'class A {\n  void m(HttpServletRequest request, HttpServletResponse response) {\n    response.setHeader("X", request.getParameter("v"));\n  }\n}\n'}, {"A.java": [3]}),
     ("decision-py-cookie", "IL-512", {"a.py": 'def h():\n    if request.cookies.get("role") == "admin":\n        return 1\n'}, {"a.py": [2]}),
     ("decision-py-user", "IL-512", {"a.py": 'def h(user):\n    if user.role == "admin":\n        return 1\n'}, {}),
+    ("decision-py-stored-role", "IL-512", {"a.py": 'def h():\n    body = request.get_json()\n    if key["role"] != "admin" and body["limit"] > key["quota"]:\n        return 1\n'}, {}),
     ("upload-py-filename", "IL-513", {"a.py": 'def h():\n    file = request.files["f"]\n    file.save(os.path.join("up", file.filename))\n'}, {"a.py": [3]}),
     ("upload-py-secure", "IL-513", {"a.py": 'def h():\n    file = request.files["f"]\n    file.save(os.path.join("up", secure_filename(file.filename)))\n'}, {}),
     # ---- IL-514 C/C++ 메모리
@@ -275,3 +307,21 @@ def test_rule_case(tmp_path: Path, case_id: str, rule_id: str, files: dict[str, 
     actual = {path: lines_of(violations, rule_id, path) for path in files}
     actual = {p: ls for p, ls in actual.items() if ls}
     assert actual == expected, f"{case_id}: 기대 {expected}, 실제 {actual}"
+
+
+@pytest.mark.parametrize(
+    ("rule_id", "files"),
+    [
+        ("IL-502", _fastapi("name: str", "return open('data/' + name)", "/x/{name}")),
+        ("IL-506", _fastapi("uid: str", "return requests.get(f'{BASE}/users/{uid}')")),
+        ("IL-507", _fastapi("uid: str", "return redirect('/users/' + uid)")),
+    ],
+    ids=["single-path-segment", "fixed-host-request", "fixed-host-redirect"],
+)
+def test_limited_input_position_is_review(tmp_path: Path, rule_id: str, files: dict[str, str]):
+    """`/`를 받지 않는 경로 변수와 호스트가 정해진 주소는 지적하되 확정하지 않는다"""
+    for name, text in files.items():
+        (tmp_path / name).write_text(text, encoding="utf-8")
+    found = [v for v in AuditScanner(tmp_path).scan().violations if v.rule_id == rule_id]
+    assert [(v.line_number, v.confidence.value) for v in found] == [(14, "REVIEW")]
+    assert any(step.role == "source" for step in found[0].evidence)

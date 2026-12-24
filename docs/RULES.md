@@ -36,6 +36,11 @@
 ### 입력 추적
 
 - 외부 입력 추적은 함수 안에서 실행 순서를 따릅니다(if·반복·예외 갈래를 합쳐 판정).
+- 라우트 함수가 매개변수로 받는 값도 외부 입력으로 봅니다. FastAPI의 라우트 매개변수와 Pydantic 모델의 문자열 필드, Flask 경로의 `<변수>`, Django `urls.py`가 연결한 뷰의 매개변수와 `self.kwargs`, NestJS의 `@Query`·`@Param`·`@Body`·`@Headers`가 여기에 듭니다.
+- 프레임워크가 형식을 검사하는 매개변수(정수, UUID, Enum, `Literal`, 영문·숫자만 받는 정규식)와 의존성(`Depends`)은 외부 입력에서 뺍니다. 의존성 함수가 받는 매개변수와 정의를 찾지 못한 형식은 입력으로 보지 않아 놓칠 수 있습니다.
+- `/`를 받지 않는 경로 변수(Flask `<이름>`, FastAPI `{이름}`)만 닿는 경로 조작과 리다이렉트는 `확인 필요`로 냅니다.
+- Python의 HTTP 요청은 변수 이름이 아니라 만든 곳을 보고 찾습니다. `httpx.Client`, `httpx.AsyncClient`, `aiohttp.ClientSession`, `requests.Session`을 `with`, 대입, 매개변수의 형식 표기, `self` 속성, 모듈 변수, 같은 파일의 함수 반환값으로 받은 경우입니다. 만든 곳을 찾지 못하면 이름이 `client`나 `session`일 때만 봅니다.
+- Python·JavaScript에서 `f"{BASE}/users/{id}"`처럼 호스트가 정해진 주소는 SSRF와 리다이렉트를 `확인 필요`로 냅니다. `BASE + 입력`처럼 입력이 호스트를 바꿀 수 있으면 확정으로 냅니다.
 - 도우미 함수는 호출 깊이 4단계까지 따라갑니다.
 - 다른 파일의 함수는 Python, JavaScript/TypeScript, Java, Go, PHP에서 import·require·static 호출·주입 필드를 따라 찾습니다. Python·Java는 `w = mod.Cls(…)`·`Cls w = new Cls(…)`로 만든 지역 객체의 메서드도 그 클래스에서 찾습니다(도달하는 대입이 둘 이상이면 찾지 않습니다). 찾는 횟수에 상한이 있습니다.
 - 상속·추상 메서드·리플렉션을 거치는 호출과 상한에 걸린 경로는 놓치거나, `확인 필요`·근거 장부의 "확인 못 함"으로 남습니다.

@@ -20,7 +20,9 @@ from iron_laws.engine.taint import (
     expr_has_source,
     reaching_definitions,
     taint_state,
+    tainted_roots,
 )
+from iron_laws.engine.taint.framework_params import ignoring_segments, route_seeds
 from iron_laws.engine.text_match import Markers
 from iron_laws.rules.base import BaseRule
 from iron_laws.rules.guards import (
@@ -35,6 +37,7 @@ from iron_laws.rules.guards import (
 from iron_laws.rules.sinks import (
     Flow,
     Sink,
+    assess,
     sink_hits,
 )
 
@@ -151,6 +154,13 @@ class SinkRule(BaseRule):
         if all({self.taint_ctx.value, "any"} & facts[name].validated for name in roots):
             return self.GUARD_SKIP  # 사용자 명세가 이 문맥을 막는다고 선언한 검사 함수를 모든 입력이 통과했다
         return self.guard_verdict(src, call, arg, {name: facts[name] for name in roots})
+
+    def segment_only(self, src: SourceFile, arg: Node) -> bool:
+        """이 인자에 닿는 외부 입력이 모두 `/`를 받지 않는 경로 변수인가"""
+        if assess(src, arg, self.include_cli_sources, ctx=self.taint_ctx) is not Flow.TAINTED:
+            return False  # 공개 API 매개변수처럼 다른 근거로 닿은 입력이다
+        with ignoring_segments():
+            return assess(src, arg, self.include_cli_sources, ctx=self.taint_ctx) is not Flow.TAINTED
 
     @staticmethod
     def guard_reason(facts: dict[str, PassFacts]) -> str:
@@ -310,6 +320,8 @@ class SinkRule(BaseRule):
         if scope is None:
             return []
         steps: list[EvidenceStep] = []
+        entries = tainted_roots(route_seeds(src, scope))
+        shown: set[str] = set()
         seen: set[int] = set()
         frontier = [(arg, 0)]
         while frontier and len(steps) < 8:
@@ -320,6 +332,11 @@ class SinkRule(BaseRule):
             if depth > 6:
                 continue
             for name in sorted(identifiers_in(src, node)):
+                if name in entries and not definitions(src, scope, name):
+                    if name not in shown:
+                        shown.add(name)
+                        steps.append(EvidenceStep(role="source", file_path=path, line=src.line_of(scope), note=f"라우트 매개변수로 받은 외부 입력: {name}"))
+                    continue
                 for d in reaching_definitions(src, scope, name, node.start_byte):
                     if d.id in seen or d.id == node.id or is_literal(d):
                         continue

@@ -720,7 +720,7 @@
   },
   "python": {
    "negative": 8,
-   "positive": 8
+   "positive": 9
   },
   "rust": {
    "negative": 1,
@@ -753,12 +753,12 @@
    "positive": 2
   },
   "python": {
-   "negative": 7,
-   "positive": 7
+   "negative": 12,
+   "positive": 10
   },
   "typescript": {
-   "negative": 1,
-   "positive": 1
+   "negative": 2,
+   "positive": 2
   }
  },
  "IL-503": {
@@ -802,7 +802,7 @@
   },
   "python": {
    "negative": 4,
-   "positive": 5
+   "positive": 6
   },
   "typescript": {
    "negative": 1,
@@ -845,8 +845,8 @@
    "positive": 2
   },
   "python": {
-   "negative": 2,
-   "positive": 3
+   "negative": 3,
+   "positive": 7
   },
   "typescript": {
    "negative": 1,
@@ -871,7 +871,7 @@
    "positive": 1
   },
   "python": {
-   "negative": 1,
+   "negative": 2,
    "positive": 1
   },
   "typescript": {
@@ -881,7 +881,7 @@
  },
  "IL-508": {
   "python": {
-   "negative": 2,
+   "negative": 3,
    "positive": 2
   }
  },
@@ -937,7 +937,7 @@
    "positive": 1
   },
   "python": {
-   "negative": 1,
+   "negative": 2,
    "positive": 1
   }
  },

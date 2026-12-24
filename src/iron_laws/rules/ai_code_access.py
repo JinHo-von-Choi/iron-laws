@@ -50,7 +50,7 @@ class ClientSideAuthRule(AiRule):
 
 
 class LoggingSafetyRule(AiRule):
-    version = 2
+    version = 3
     rule_id = "AI-112"
     name = "민감정보 로깅 및 로그 주입 탐지"
     iron_law = IronLaw.LAW_3
@@ -100,7 +100,7 @@ class LoggingSafetyRule(AiRule):
 
 
 class IdorRule(AiRule):
-    version = 2
+    version = 3
     rule_id = "AI-113"
     name = "객체 소유자 검증 없는 조회(IDOR/BOLA) 탐지"
     iron_law = IronLaw.LAW_5

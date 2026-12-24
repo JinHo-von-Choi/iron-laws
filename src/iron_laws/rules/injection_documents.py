@@ -48,9 +48,11 @@ from iron_laws.rules.sinks import (
 )
 from iron_laws.standards import mois_ref
 
+STRING_LITERAL_RE = re.compile(r"""(["'`])((?:\\.|(?!\1).)*+)\1""", re.DOTALL)
+
 
 class LdapInjectionRule(SinkRule):
-    version = 4
+    version = 5
     rule_id = "IL-508"
     taint_ctx = Ctx.LDAP
     name = "LDAP 삽입 탐지"
@@ -87,6 +89,9 @@ class LdapInjectionRule(SinkRule):
         text = _context_text(src, arg)
         if re.search(r"(?i)escape_filter|encodeForLDAP|ldap\.EscapeFilter|escapeLDAP", text):
             return True
+        if src.lang is Lang.PYTHON or src.lang in JS_FAMILY:
+            # 키워드 인자 `search(q=값)`와 화살표 함수 `search((x) => ...)`가 필터처럼 보이므로 문자열 안에서만 찾는다
+            text = "\n".join(m.group(2) for m in STRING_LITERAL_RE.finditer(text))
         return not LDAP_TEXT_RE.search(text)
 
 
@@ -310,7 +315,7 @@ class CsrfDisabledRule(BaseRule):
 
 
 class XPathInjectionRule(SinkRule):
-    version = 3
+    version = 4
     rule_id = "IL-527"
     taint_ctx = Ctx.XPATH
     name = "XML(XPath) 삽입 탐지"

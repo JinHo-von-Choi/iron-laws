@@ -43,7 +43,7 @@ USER_ARG = re.compile(r"(?i)user|member|account|login|phone|mobile|target|(?:^|_
 
 
 class SecurityDecisionInputRule(BaseRule):
-    version = 3
+    version = 4
     rule_id = "IL-512"
     name = "보안기능 결정에 사용되는 부적절한 입력값 탐지"
     iron_law = IronLaw.LAW_5
@@ -64,13 +64,22 @@ class SecurityDecisionInputRule(BaseRule):
             cond = node.child_by_field_name("condition")
             if cond is None:
                 continue
-            text = src.text_of(cond)
-            if not self.decision_re.search(text):
-                continue
-            if expr_has_source(src, cond) or self._direct_cookie_flag(src, cond):
+            # `key.role != "admin" and body.limit > 한도`처럼 권한 비교와 요청 값 비교가 따로 있으면 권한을 요청 값으로 정한 것이 아니다
+            terms = [t for t in self._terms(src, cond) if self.decision_re.search(src.text_of(t))]
+            if any(expr_has_source(src, t) or self._direct_cookie_flag(src, t) for t in terms):
                 found.append(self.at_node(src, node, "요청 값(쿠키·파라미터·헤더)으로 권한 여부를 판단합니다. 서버 측 세션/토큰 정보를 사용하십시오."))
         found.extend(self._factor_target(src))
         return found
+
+    def _terms(self, src: SourceFile, cond: Node) -> list[Node]:
+        """and·or로 이은 조건의 항들"""
+        operator = cond.child_by_field_name("operator")
+        if cond.type == "parenthesized_expression" and len(cond.named_children) == 1:
+            return self._terms(src, cond.named_children[0])
+        if operator is not None and src.text_of(operator) in ("and", "or", "&&", "||"):
+            sides = (cond.child_by_field_name("left"), cond.child_by_field_name("right"))
+            return [term for side in sides if side is not None for term in self._terms(src, side)]
+        return [cond]
 
     def _factor_target(self, src: SourceFile) -> list[Violation]:
         """세션의 로그인 사용자를 쓸 수 있는 핸들러가 2단계 인증 대상(발송·확인할 사용자)을 요청 값으로 정하는 경우"""
@@ -189,7 +198,7 @@ class TrustBoundaryRule(SinkRule):
 
 
 class NoSqlInjectionRule(BaseRule):
-    version = 2
+    version = 3
     rule_id = "IL-533"
     name = "NoSQL 삽입($where·연산자 주입) 탐지"
     iron_law = IronLaw.LAW_5

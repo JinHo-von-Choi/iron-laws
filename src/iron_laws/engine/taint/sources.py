@@ -14,6 +14,7 @@ from iron_laws.engine.ast_tools import (
 )
 from iron_laws.engine.languages import Lang
 from iron_laws.engine.source import SourceFile
+from iron_laws.engine.taint.framework_params import reads_view_kwargs
 from iron_laws.engine.xfile_java import imports as java_imports
 from iron_laws.engine.xfile_java import package_of, qualified_name_is_bound
 
@@ -405,6 +406,8 @@ def file_source_in(src: SourceFile, text: str, cli: bool, at: Node | None = None
         return True
     if src.lang is Lang.JAVA:
         return _java_request_source(src, text, at)
+    if src.lang is Lang.PYTHON:
+        return at is not None and "self.kwargs" in text and reads_view_kwargs(src, text, at)
     pattern = _cs_request_source(src, at)
     return pattern is not None and pattern.search(text) is not None
 

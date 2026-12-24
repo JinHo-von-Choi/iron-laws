@@ -35,7 +35,7 @@ from iron_laws.standards import mois_ref
 
 
 class DeserializationRule(BaseRule):
-    version = 3
+    version = 4
     rule_id = "IL-515"
     name = "신뢰할 수 없는 데이터의 역직렬화 탐지"
     iron_law = IronLaw.LAW_5

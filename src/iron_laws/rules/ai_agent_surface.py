@@ -78,7 +78,7 @@ class LlmOutputExecutionRule(AiAttackRule):
 
 
 class SystemPromptInjectionRule(AiAttackRule):
-    version = 2
+    version = 3
     rule_id = "AIA-104"
     name = "외부 입력이 LLM 시스템 지시 자리에 들어가는 코드 탐지"
     severity = Severity.MEDIUM

@@ -36,7 +36,7 @@ _BY_CONTEXT: dict[Ctx, str] = {
     Ctx.SQL: "escape\\w*|quote\\w*|encode_?for_?sql\\w*|addslashes|real_escape\\w*|format_?sql",
     Ctx.SHELL: "quote\\w*|escapeshell\\w*|shellescape|shellwords|escape\\w*",
     Ctx.PATH: "secure_filename|basename|getname|filepath\\.base|getfilename|sanitize_?filename|safe_?join|safe_?path|clean",
-    Ctx.URL: "",
+    Ctx.URL: "url_for|url_path_for",  # 라우트 이름으로 이 서비스의 주소를 만든다(Flask·Starlette)
     Ctx.LDAP: "escape\\w*|encode_?for_?ldap\\w*|escape_filter_chars",
     Ctx.XPATH: "escape\\w*|encode_?for_?xpath\\w*|quote\\w*",
     Ctx.CODE: "",

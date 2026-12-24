@@ -14,7 +14,7 @@
 
   | 버전 | 추가한 것 |
   |---|---|
-  | 1.11 | `metadata.stage_policy`와 `metadata.stage_advisory_count`를 `stage`를 정하지 않은 보고서에도 적는다. 이때 `stage_policy.stage`는 `null`이고, `threshold_confirmed_only`가 참이면 확정 지적만 통과를 막았다는 뜻이다(설정 `block_review`가 참이면 거짓). 1.10 이하에서 `stage_policy`가 없는 보고서는 확정 여부와 관계없이 `fail_on` 이상을 모두 막은 것이다 |
+  | 1.11 | `metadata.stage_policy`와 `metadata.stage_advisory_count`를 `stage`를 정하지 않은 보고서에도 적는다. 이때 `stage_policy.stage`는 `null`이고, `threshold_confirmed_only`가 참이면 확정 지적만 통과를 막았다는 뜻이다(설정 `block_review`가 참이면 거짓). 1.10 이하에서 `stage_policy`가 없는 보고서는 확정 여부와 관계없이 `fail_on` 이상을 모두 막은 것이다. `metadata.display_filter`(`rules`, `shown`, `hidden`)는 `check --only`로 `violations`를 거른 보고서에만 있다. `summary`는 거르기 전 전체 지적의 집계이므로, 이 보고서는 건수가 맞지 않아 독립 검증기를 통과하지 못한다 |
   | 1.10 | 지적의 `tags`(판정 세부 표지: `admin_route` 관리 라우트, `contract` 구조 계약 위반), `metadata.stage_policy`(설정의 `stage`에 따른 차단 정책: `always_block_rules`(`규칙#표지` 항목은 그 표지가 있는 지적만 막는다), `block_confirmed_critical`, `threshold`, `threshold_layers`, `threshold_confirmed_only`), `metadata.stage_advisory_count`(fail_on 이상이지만 단계 정책 때문에 막지 않은 지적 수). 둘 다 `stage`를 정했을 때만 있다. 진단 종류 `stage` |
   | 1.9 | `metadata.routes.rows[].kind`(라우트 종류 auth_flow·admin·normal, 관리 라우트 행 포함), `metadata.tenancy`(조회문별 소속 확인 표), `metadata.eol`(지원 종료 판정 표와 자료 출처), `execution.reference_data`(판정에 쓴 외부 자료의 기준일과 지문), `execution.cost.counters`(매퍼 문장 수·미해석 매퍼 호출 수) |
   | 1.8 | `metadata.file_coverage`(외부 파일 목록과 분석한 파일의 대조), `review_opinion`의 `basis`(오탐 의견의 근거)·`check`(근거 대조 결과) |

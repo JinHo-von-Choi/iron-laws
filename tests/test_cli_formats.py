@@ -54,6 +54,22 @@ def test_json_output_contains_layer_and_how_to_fix(project: Path):
     assert sample["plain"]
 
 
+def test_check_shows_chosen_rules_but_judges_every_finding(project: Path):
+    result = runner.invoke(app, ["check", str(project), "--format", "json", "--only", "il-301"])
+    data = json.loads(result.stdout)
+    assert {v["rule_id"] for v in data["violations"]} == {"IL-301"} and data["metadata"]["display_filter"]["hidden"] >= 1
+    assert result.exit_code == 1 and data["summary"]["critical_count"] >= 1  # 숨긴 IL-504 때문에 통과하지 못한다
+    assert runner.invoke(app, ["check", str(project), "--only", "IL-999"]).exit_code == 2
+
+
+def test_first_failing_check_suggests_a_baseline(project: Path):
+    (project / ".gitignore").write_text("local/\n", encoding="utf-8")
+    (project / "local").mkdir()
+    (project / "local" / "gen.py").write_text("x = 1\n", encoding="utf-8")
+    result = runner.invoke(app, ["check", str(project)])
+    assert "IL-504 app.py:3" in result.stderr and "baseline create" in result.stderr and "1개는 .gitignore" in result.stderr
+
+
 def test_markdown_report_has_item_coverage_section(project: Path):
     result = runner.invoke(app, ["audit", str(project), "--format", "markdown"])
     assert "구현단계 49개 항목 점검 현황" in result.stdout

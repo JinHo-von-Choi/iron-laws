@@ -6,6 +6,8 @@
 
 ```bash
 iron-laws check .                          # 점검. HIGH 이상 확정 지적이 있으면 종료코드 1
+iron-laws check . --only IL-501,IL-504     # 고른 규칙의 지적만 표시. 통과 여부는 전체 지적으로 정함
+iron-laws check . --format json            # 보고서를 JSON으로 출력. 안내와 실패 사유는 표준 오류에 씀
 iron-laws fix-prompt .                     # 코딩 AI에게 붙여 넣을 수정 지시문
 iron-laws audit . --format markdown -o report.md     # 행안부 49개 항목별 점검 현황
 iron-laws audit . --format sarif -o iron-laws.sarif  # GitHub Code Scanning용 SARIF
@@ -52,7 +54,7 @@ stage: launch
 
 ## 지적이 많은 프로젝트에 도입하기
 
-처음부터 모든 지적을 고치기 어려우면 새로 생긴 문제만 보도록 범위를 줄입니다.
+처음부터 모든 지적을 고치기 어려우면 새로 생긴 문제만 보도록 범위를 줄입니다. 기준선 없이 `check`가 실패하면 먼저 고칠 CRITICAL 확정 지적과 기준선을 만드는 명령을 끝에 알려 줍니다. `.gitignore`에 걸리는 파일도 점검했으면 그 수를 함께 알립니다.
 
 ```bash
 iron-laws baseline create .                              # 지금 있는 지적을 기준선으로 기록

@@ -18,7 +18,10 @@ import logging
 import os
 import re
 import subprocess
+import tempfile
 import time
+from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -31,7 +34,9 @@ from iron_laws.core.models import Confidence, Severity, Violation
 from iron_laws.core.safe_files import private_temp_dir, replace_text
 
 if TYPE_CHECKING:
+    from iron_laws.core.baseline import Baseline
     from iron_laws.core.config import IronLawsConfig
+    from iron_laws.core.models import AuditReport
 
 logger = logging.getLogger(__name__)
 
@@ -177,10 +182,46 @@ def project_root(target: Path, cwd: Path | None = None) -> Path:
     return folder
 
 
-def _scan_in_project(target: Path, cwd: Path | None) -> tuple[list[Violation], "IronLawsConfig", list[str], bool]:
-    """파일 하나를 그 파일이 속한 프로젝트의 설정·기준선·상대 경로로 점검한다. 설정에서 제외한 파일이면 빈 결과다.
-    기준선이 있으면 기준선에 없던 지적과 다시 볼 지적만 돌려준다. 함께 돌려주는 값은 그 프로젝트의 설정과
-    점검하지 못한 사유(오류 진단), 구문 분석을 포함한 점검 완료 여부다."""
+@dataclass
+class EditScan:
+    """편집한 파일들의 점검 결과"""
+
+    found: list[tuple[Path, Violation]] = field(default_factory=list)  # 막을 지적
+    reviews: list[tuple[Path, Violation]] = field(default_factory=list)  # 기준 심각도 이상이지만 확정이 아니라서 막지 않은 지적
+    known: list[tuple[Path, Violation]] = field(default_factory=list)  # 세션 전에 커밋된 내용에도 있어서 막지 않은 지적
+    gaps: list[tuple[Path, str]] = field(default_factory=list)  # 점검하지 못한 파일과 사유
+    checked_files: list[str] = field(default_factory=list)
+
+
+def _single_scan(target: Path, rel: Path, config: "IronLawsConfig", baseline: "Baseline | None") -> "AuditReport":
+    from iron_laws.core.scanner import AuditScanner
+
+    scanner = AuditScanner(target, config=config, baseline=baseline)
+    scanner.single_file_rel = rel
+    return scanner.scan()
+
+
+def _compare_with_commit(report: "AuditReport", target: Path, root: Path, rel: Path, commit: str, config: "IronLawsConfig") -> bool:
+    """commit에 든 같은 파일에도 있던 지적에 기준선 상태를 붙인다. 그 커밋에 없던 파일이면 False"""
+    from iron_laws.core.baseline import apply_baseline, build_baseline
+    from iron_laws.core.scanner import tool_version
+
+    raw = _committed_bytes(root, rel.as_posix(), commit)
+    if raw is None:
+        return False
+    before = report
+    if raw != target.read_bytes():
+        with tempfile.TemporaryDirectory(prefix="iron-laws-hook-") as folder:
+            copy = Path(folder) / rel.name
+            copy.write_bytes(raw)
+            before = _single_scan(copy, rel, config.model_copy(deep=True), None)
+    apply_baseline(report.violations, build_baseline(before, tool_version()), {}, {rel.as_posix()}, None)
+    return True
+
+
+def _scan_in_project(target: Path, cwd: Path | None, commit_of: Callable[[Path], str | None]) -> tuple["AuditReport | None", "IronLawsConfig", bool]:
+    """파일 하나를 그 파일이 속한 프로젝트의 설정·기준선·상대 경로로 점검한다. 설정에서 제외한 파일이면 보고서가 None이다.
+    기준선 파일이 없으면 commit_of가 알려 준 커밋의 같은 파일을 기준선으로 쓴다. 마지막 값은 그렇게 비교했는지다."""
     from iron_laws.core.baseline import load_baseline
     from iron_laws.core.config import ConfigError, load_config
     from iron_laws.core.scanner import AuditScanner
@@ -189,47 +230,69 @@ def _scan_in_project(target: Path, cwd: Path | None) -> tuple[list[Violation], "
     config, _source = load_config(root)
     rel = target.resolve().relative_to(root)
     if AuditScanner(root, config=config.model_copy(deep=True))._matching_exclude(target.resolve()) is not None:
-        return [], config, [], False
+        return None, config, False
     baseline_path = root / BASELINE_NAME
-    baseline = None
     if baseline_path.is_file():
         try:
-            baseline = load_baseline(baseline_path)
+            return _single_scan(target, rel, config, load_baseline(baseline_path)), config, False
         except ConfigError as exc:
             logger.debug("기준선을 읽지 못해 기준선 없이 점검합니다: %s", exc)
-    scanner = AuditScanner(target, config=config, baseline=baseline)
-    scanner.single_file_rel = rel
-    report = scanner.scan()
-    violations = report.violations
-    if baseline is not None:
-        violations = [v for v in violations if v.baseline_status is None or v.baseline_status.value in ("new", "review")]
-    gaps = [d.message for d in report.diagnostics if d.severity == "error"]
-    checked = report.summary.scan_status == "complete" and not any(d.kind == "parse" for d in report.diagnostics)
-    return violations, config, gaps, checked
+    report = _single_scan(target, rel, config, None)
+    commit = commit_of(root) if report.violations else None
+    return report, config, commit is not None and _compare_with_commit(report, target, root, rel, commit, config)
 
 
-def blocking_findings(files: list[Path], threshold: Severity, cwd: Path | None = None, gaps: list[tuple[Path, str]] | None = None, checked_files: list[str] | None = None,
-                      reviews: list[tuple[Path, Violation]] | None = None) -> list[tuple[Path, Violation]]:
-    """막을 지적. 프로젝트 설정의 단계(stage)와 block_review, threshold로 정한다(core/gating.py)
-    gaps를 주면 점검하지 못한 파일과 사유를, reviews를 주면 threshold 이상이지만 확정이 아니라서 막지 않은 지적을 거기에 더한다."""
+def scan_edits(files: list[Path], threshold: Severity, cwd: Path | None, commit_of: Callable[[Path], str | None]) -> EditScan:
+    """편집한 파일을 점검한다. 막을 지적은 프로젝트 설정의 단계(stage)와 block_review, threshold로 정한다(core/gating.py)"""
     from iron_laws.core.gating import finding_blocks, reaches_threshold, stage_policy
 
-    found: list[tuple[Path, Violation]] = []
+    result = EditScan()
     for target in files:
         if not target.is_file():
             continue
-        violations, config, reasons, checked = _scan_in_project(target, cwd)
-        if checked and checked_files is not None:
-            checked_files.append(target.resolve().as_posix())
-        if gaps is not None:
-            gaps.extend((target, reason) for reason in reasons)
+        report, config, against_commit = _scan_in_project(target, cwd, commit_of)
+        if report is None:
+            continue
+        if report.summary.scan_status == "complete" and not any(d.kind == "parse" for d in report.diagnostics):
+            result.checked_files.append(target.resolve().as_posix())
+        result.gaps.extend((target, d.message) for d in report.diagnostics if d.severity == "error")
         policy = stage_policy(config.stage, threshold.value, config.block_review)
-        for v in violations:
-            if finding_blocks(v, policy):
-                found.append((target, v))
-            elif reviews is not None and config.stage != "prototype" and v.confidence is Confidence.REVIEW and reaches_threshold(v.severity.value, policy):
-                reviews.append((target, v))
-    return found
+        for v in report.violations:
+            blocks = finding_blocks(v, policy)
+            if v.baseline_status is not None and v.baseline_status.value not in ("new", "review"):
+                if blocks and against_commit:
+                    result.known.append((target, v))
+            elif blocks:
+                result.found.append((target, v))
+            elif config.stage != "prototype" and v.confidence is Confidence.REVIEW and reaches_threshold(v.severity.value, policy):
+                result.reviews.append((target, v))
+    return result
+
+
+def _session_commit(agent: str, session: str, root: Path) -> str | None:
+    """이번 세션이 이 프로젝트의 파일을 처음 고쳤을 때의 커밋. 세션 중에 커밋해도 그대로여서, 커밋한 지적이 원래 있던 지적으로 바뀌지 않는다.
+    git 저장소가 아니거나 커밋이 없으면 None"""
+    try:
+        state = _state_file(agent, session).with_suffix(".commits.json")
+    except OSError as exc:
+        logger.debug("훅 상태 폴더를 쓰지 못해 커밋과 비교하지 않습니다: %s", exc)
+        return None
+    try:
+        commits = json.loads(state.read_text(encoding="utf-8"))
+    except (OSError, ValueError):  # iron-laws: ignore[IL-301] 기록이 없으면 지금 커밋을 처음 커밋으로 적는다
+        commits = {}
+    if isinstance(commits, dict) and isinstance(commits.get(root.as_posix()), str):
+        return commits[root.as_posix()]
+    try:
+        done = run_git(["rev-parse", "--verify", "HEAD^{commit}"], root, text=True, timeout=10)
+        if done.returncode != 0:
+            return None
+        commit = done.stdout.strip()
+        replace_text(state, json.dumps({**(commits if isinstance(commits, dict) else {}), root.as_posix(): commit}))
+    except (OSError, subprocess.SubprocessError) as exc:
+        logger.debug("비교할 커밋을 정하지 못했습니다: %s", exc)
+        return None
+    return commit
 
 
 def _index_file(agent: str, session: str) -> Path:
@@ -291,6 +354,17 @@ def review_notes(agent: str, session: str, reviews: list[tuple[Path, Violation]]
     if len(fresh) > limit:
         lines.append(f"- … 외 {len(fresh) - limit}건")
     return "\n".join(lines) + "\n"
+
+
+def known_note(agent: str, session: str, known: list[tuple[Path, Violation]]) -> str:
+    """세션 전에 커밋된 내용에도 있던 지적의 건수. 파일마다 세션에서 한 번만 알린다"""
+    counts = Counter((target.resolve().as_posix(), v.file_path.as_posix()) for target, v in known)
+    fresh = set(_first_time(agent, session, [f"known:{full}" for full, _ in counts]))
+    lines = [
+        f"오철칙: {display_text(path)}에는 이번 편집 전부터 있던 지적이 {count}건 있습니다. 막지 않았으며, 목록은 `iron-laws check`로 봅니다."
+        for (full, path), count in counts.items() if f"known:{full}" in fresh
+    ]
+    return "\n".join(lines) + "\n" if lines else ""
 
 
 def duplicate_notes(agent: str, session: str, files: list[Path], threshold: Severity, cwd: Path | None) -> str:
@@ -431,21 +505,26 @@ def handle(agent: str, payload: dict, threshold: Severity, limit: int, forced: s
         try:
             _prune_state(_state_dir())
             build_session_index(agent, event.session, event.cwd)
+            if payload.get("source") != "compact":  # 대화를 줄인 것은 같은 작업의 연속이므로 비교할 커밋을 그대로 둔다
+                _state_file(agent, event.session).with_suffix(".commits.json").unlink(missing_ok=True)
             unusable = ""
         except OSError as exc:
             unusable = f"오철칙: 임시 폴더에 세션 상태를 저장하지 못해, 종료 직전 점검과 새 중복 알림을 하지 않습니다({display_text(str(exc))}).\n"
         text = unusable + start_text(event.cwd, threshold)
         return _respond(agent, "start", text, event) if text else HookResult()
+    def commit_of(root: Path) -> str | None:
+        return _session_commit(agent, event.session, root)
+
     if event.kind == "stop":
         if event.continuing:
             return HookResult()
         recorded = recorded_files(agent, event.session)[-50:]
         if confine_root is not None:
             recorded = [file for file in recorded if file.resolve().is_relative_to(confine_root)]
-        gaps: list[tuple[Path, str]] = []
-        found = blocking_findings(recorded, threshold, event.cwd, gaps) + structure_findings(recorded, threshold, event.cwd)
+        scan = scan_edits(recorded, threshold, event.cwd, commit_of)
+        found = scan.found + structure_findings(recorded, threshold, event.cwd)
         parts = [feedback_text(found, threshold, limit, "끝내기 전에 고치십시오.")] if found else []
-        parts += [gap_text(gaps, limit)] if gaps else []
+        parts += [gap_text(scan.gaps, limit)] if scan.gaps else []
         if agent == "cursor":  # 편집 직후에 알릴 수 없었으므로 새 중복도 종료 때 알린다
             notes = duplicate_notes(agent, event.session, recorded, threshold, event.cwd)
             parts += [notes] if notes else []
@@ -465,37 +544,39 @@ def handle(agent: str, payload: dict, threshold: Severity, limit: int, forced: s
         return HookResult()  # afterFileEdit는 응답을 에이전트에 전달하지 못한다. stop에서 알린다
     root, globs = protected_globs(event.cwd)
     touched = [f for f in files if is_protected(f, root, globs)]
-    gaps: list[tuple[Path, str]] = []
-    checked_files: list[str] = []
-    reviews: list[tuple[Path, Violation]] = []
-    found = blocking_findings(files, threshold, event.cwd, gaps, checked_files, reviews)
+    scan = scan_edits(files, threshold, event.cwd, commit_of)
     parts = [protected_notice(touched, root)] if touched else []
-    if found:
-        parts.append(feedback_text(found, threshold, limit, "고친 뒤 다시 저장하십시오."))
-    if gaps:
-        parts.append(gap_text(gaps, limit))
+    if scan.found:
+        parts.append(feedback_text(scan.found, threshold, limit, "고친 뒤 다시 저장하십시오."))
+    if scan.gaps:
+        parts.append(gap_text(scan.gaps, limit))
     notes = duplicate_notes(agent, event.session, files, threshold, event.cwd)
     if notes:
         parts.append(notes)
-    unblocked = review_notes(agent, event.session, reviews, limit) if parts or agent == "claude-code" else ""
+    unblocked = known_note(agent, event.session, scan.known) + review_notes(agent, event.session, scan.reviews, limit) if parts or agent == "claude-code" else ""
     if parts:
         result = _respond(agent, "edit", "".join([*parts, unblocked]), event)
     elif unblocked:  # 종료코드 0으로 두고 참고할 내용만 에이전트에 전한다
         result = HookResult(0, json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": unblocked}}, ensure_ascii=False))
     else:
         result = HookResult()
-    result.checked_files = checked_files
+    result.checked_files = scan.checked_files
     return result
 
 
-def _head_text(root: Path, rel: str) -> str | None:
-    """git에 올라간 마지막 커밋의 파일 내용. git이 없거나 추적하지 않는 파일이면 None."""
+def _committed_bytes(root: Path, rel: str, commit: str = "HEAD") -> bytes | None:
+    """커밋에 든 파일 내용. git이 없거나 그 커밋에 없는 파일이면 None."""
     try:
-        done = run_git(["show", f"HEAD:./{rel}"], root, text=True, timeout=10)
+        done = run_git(["show", f"{commit}:./{rel}"], root, timeout=10)
     except (OSError, subprocess.SubprocessError) as exc:
         logger.debug("git show를 실행하지 못했습니다: %s", exc)
         return None
     return done.stdout if done.returncode == 0 else None
+
+
+def _head_text(root: Path, rel: str) -> str | None:
+    raw = _committed_bytes(root, rel)
+    return raw.decode("utf-8", errors="replace") if raw is not None else None
 
 
 def _yaml_mapping(text: str | None) -> dict:

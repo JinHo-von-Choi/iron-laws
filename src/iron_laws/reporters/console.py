@@ -102,7 +102,7 @@ def _first_steps(report: AuditReport) -> None:
         return
     lines = Text()
     stage = (report.metadata.get("stage_policy") or {}).get("stage")
-    head = f"단계 {stage}에서 통과를 막는 지적부터 고치십시오." if stage else f"지적이 {report.summary.total_violations}건입니다. 먼저 아래 3건부터 고치십시오."
+    head = f"단계 {stage}에서 통과를 막는 지적부터 고치십시오." if stage else f"지적이 {report.summary.total_violations}건입니다. 먼저 아래 {len(picks)}건부터 고치십시오."
     lines.append(head + "\n", style="bold")
     for i, v in enumerate(picks, start=1):
         lines.append(f"{i}. [{v.severity.value}] {v.rule_id} {display_text(v.file_path.as_posix())}:{v.line_number} ", style="bold")
@@ -125,6 +125,12 @@ def print_console_report(report: AuditReport, limit: int = DEFAULT_LIMIT) -> Non
         console.print(f"[dim]사유와 함께 억제된 지적 {report.summary.suppressed_count}건은 제외되었습니다.[/dim]")
     console.print()
 
+    chosen = report.metadata.get("display_filter")
+    if chosen:
+        console.print(Text(f"표시 범위: {', '.join(chosen['rules'])}의 지적 {chosen['shown']}건만 표시했습니다. 다른 규칙의 지적 {chosen['hidden']}건은 숨겼으며, 통과 여부는 전체 지적으로 정했습니다.", style="yellow"))
+    if not report.violations and chosen:
+        console.print(Panel("고른 규칙의 지적이 없습니다."))
+        return
     if not report.violations:
         console.print(
             Panel(

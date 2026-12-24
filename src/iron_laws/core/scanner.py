@@ -172,6 +172,7 @@ class AuditScanner(ScanFileReader, ScanEvidenceBuilder, ScanResultBuilder):
         self.single_file_rel: Path | None = None  # 파일 하나를 점검할 때 프로젝트 루트 기준 상대 경로(에이전트 훅이 정한다)
         self._gitignore_patterns: list[str] = self._load_gitignore() if self.config.respect_gitignore else []
         self._all_paths: set[str] = set()
+        self.scanned_paths: list[str] = []  # 마지막 점검에서 읽은 파일
         self._excluded_files: Counter[str] = Counter()
         self._excluded_dirs: Counter[str] = Counter()
         self._unscanned_ext: Counter[str] = Counter()
@@ -424,6 +425,7 @@ class AuditScanner(ScanFileReader, ScanEvidenceBuilder, ScanResultBuilder):
         self._skipped = []
         self._diagnostics = []
         self._function_spans = {}
+        self.scanned_paths = []
         self._all_paths = set()
         self._excluded_files = Counter()
         self._excluded_dirs = Counter()
@@ -433,6 +435,7 @@ class AuditScanner(ScanFileReader, ScanEvidenceBuilder, ScanResultBuilder):
         phases: dict[str, float] = {}
         self._phases = phases
         sources = self._read_sources()
+        self.scanned_paths = [s.path.as_posix() for s in sources]
         self._impact = impact_scope(self.impact_input, sources) if self.impact_input is not None else None
         self._flag_excluded_changes(sources)
         self._file_coverage = self._check_file_coverage(sources)

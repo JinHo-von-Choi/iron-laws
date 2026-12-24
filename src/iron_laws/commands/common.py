@@ -62,6 +62,19 @@ experience_app = typer.Typer(help="교훈 저장소: 채택한 명세와 규칙�
 app.add_typer(experience_app, name="experience")
 guidelines_app = typer.Typer(help="지침 강제 대응표: 규칙을 코딩 에이전트 지침으로 내보내고, 지침 문장마다 무엇이 그것을 강제하는지 보여 줍니다")
 app.add_typer(guidelines_app, name="guidelines")
+
+
+def _print_version(value: bool) -> None:
+    if value:
+        typer.echo(f"iron-laws {tool_version()}")
+        raise typer.Exit()
+
+
+@app.callback()
+def _main_options(version: bool = typer.Option(False, "--version", callback=_print_version, is_eager=True, help="버전을 출력하고 끝냅니다")) -> None:
+    """오철칙 (五鐵則) - SI 감리에서 자주 지적되는 항목을 정리한 소스코드 보안·품질 점검 CLI"""
+
+
 console = Console()  # 사람이 읽는 본문(표·보고서)은 stdout
 err = Console(stderr=True)  # 상태·오류 메시지는 stderr. JSON·SARIF 같은 기계용 stdout을 오염시키지 않는다
 
@@ -72,6 +85,7 @@ AllowEmptyOpt = typer.Option(
     False, "--allow-empty", help="점검할 파일이 하나도 없어도 오류로 보지 않습니다 (결과에는 '점검 없음'으로 표시)"
 )
 LimitOpt = typer.Option(DEFAULT_LIMIT, "--limit", min=0, help="화면에 표시할 최대 지적 수 (0이면 전부)")
+OnlyOpt = typer.Option(None, "--only", help="이 규칙의 지적만 표시합니다. 쉼표로 여러 개를 적습니다(예: IL-501,IL-504). 통과 여부는 전체 지적으로 정합니다")
 ConfigOpt = typer.Option(None, "--config", help="사용할 설정 파일. 지정하면 점검 폴더의 .iron-laws.yml보다 우선합니다")
 SearchParentsOpt = typer.Option(
     False, "--search-parents", help="점검 폴더에 설정 파일이 없으면 상위 폴더에서 찾습니다 (기본은 찾지 않음)"
@@ -408,6 +422,25 @@ def _check_completion(report: AuditReport, allow_empty: bool) -> None:
             where = f"{d.file_path}: " if d.file_path else ""
             err.print(f"  - {escape(where + d.message)}")
         raise typer.Exit(2)
+
+
+def _rule_ids(text: str) -> list[str]:
+    """--only에 적은 규칙 ID. 없는 규칙이면 입력 오류로 끝낸다. 오타 때문에 지적이 없는 것처럼 보이지 않게 한다"""
+    from iron_laws.rules.catalog import ALL_RULES
+
+    known = {rule.rule_id for rule in ALL_RULES}
+    ids = list(dict.fromkeys(part.strip().upper() for part in text.split(",") if part.strip()))
+    unknown = [rule_id for rule_id in ids if rule_id not in known]
+    if unknown or not ids:
+        raise typer.BadParameter(f"없는 규칙입니다: {', '.join(unknown) or '(빈 값)'}. 규칙 ID는 `iron-laws rules`로 봅니다", param_hint="--only")
+    return ids
+
+
+def _show_only(report: AuditReport, ids: list[str]) -> AuditReport:
+    """고른 규칙의 지적만 담은 표시용 보고서. 집계와 통과 여부는 전체 지적의 것을 그대로 둔다"""
+    shown = [v for v in report.violations if v.rule_id in ids]
+    display = {"rules": ids, "shown": len(shown), "hidden": len(report.violations) - len(shown)}
+    return report.model_copy(update={"violations": shown, "metadata": {**report.metadata, "display_filter": display}})
 
 
 def _timed_scan(scanner: AuditScanner, metrics: Path | None, command: str) -> AuditReport:

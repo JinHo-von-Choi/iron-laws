@@ -207,8 +207,7 @@ class PermissionRule(LineRegexRule):
     def check(self, src: SourceFile) -> list[Violation]:
         found = []
         for v in super().check(src):
-            near = "\n".join(src.code_lines[max(0, v.line_number - 4) : v.line_number + 3])
-            if v.message == PUBLIC_OBJECT and src.lang is not None and not self.access_context.search(near):
+            if v.message == PUBLIC_OBJECT and not self._sets_access(src, v.line_number):
                 continue
             if src.kind == "actions":
                 v.severity, v.confidence = Severity.MEDIUM, Confidence.REVIEW  # CI 실행기는 작업이 끝나면 지워진다
@@ -217,9 +216,18 @@ class PermissionRule(LineRegexRule):
             taken = {v.line_number for v in found}
             found += [
                 self.at_line(src, idx, PUBLIC_OBJECT, severity=Severity.HIGH, confidence=self.confidence)
-                for idx, line in src.code_lines_with("allusers") if idx not in taken and self.bare_all_users.search(line)
+                for idx, line in src.code_lines_with("allusers")
+                if idx not in taken and self.bare_all_users.search(line) and self._sets_access(src, idx)
             ]
         return found
+
+    def _sets_access(self, src: SourceFile, line_number: int) -> bool:
+        """allUsers가 접근 권한 설정에 쓰였는가. 코드는 앞뒤 줄까지, 설명글은 그 줄만 본다. 설정 파일과 셸은 늘 그렇다고 본다"""
+        if src.kind == "doc":
+            return bool(self.access_context.search(src.code_lines[line_number - 1]))
+        if src.lang is None:
+            return True
+        return bool(self.access_context.search("\n".join(src.code_lines[max(0, line_number - 4) : line_number + 3])))
 
 
 # 응답·화면으로 나가면 안 되는 값의 이름. 로그인 응답의 접근 토큰처럼 내보내는 것이 정상인 토큰 계열은 넣지 않는다

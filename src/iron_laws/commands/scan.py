@@ -1,12 +1,14 @@
 """scan 명령군."""
 
 import json
+import shlex
 import sys
 from dataclasses import replace
 from pathlib import Path
 
 import typer
 from rich.markup import escape
+from rich.text import Text
 
 from iron_laws.commands.common import (
     AllowedSignersOpt,
@@ -27,6 +29,7 @@ from iron_laws.commands.common import (
     MaxUnverifiedOpt,
     MaxWallSecondsOpt,
     MetricsOpt,
+    OnlyOpt,
     PackageIndexOpt,
     PathArg,
     ReportFormat,
@@ -40,6 +43,8 @@ from iron_laws.commands.common import (
     _emit_report,
     _gates,
     _git,
+    _rule_ids,
+    _show_only,
     _timed_scan,
     _write_or_print,
     app,
@@ -50,9 +55,13 @@ from iron_laws.commands.pilot import _pilot_call, _pilot_store
 from iron_laws.core.approvals import (
     DEFAULT_APPROVALS_FILE,
 )
+from iron_laws.core.baseline import DEFAULT_BASELINE_FILE
 from iron_laws.core.config import ConfigError
-from iron_laws.core.models import Severity
+from iron_laws.core.display import display_text
+from iron_laws.core.models import AuditReport, Confidence, Severity
+from iron_laws.core.scanner import AuditScanner
 from iron_laws.reporters.console import DEFAULT_LIMIT, print_console_report
+from iron_laws.reporters.json_reporter import generate_json_report
 from iron_laws.reporters.prompt import generate_fix_prompt
 
 
@@ -89,10 +98,15 @@ def check_command(
     max_wall_seconds: float | None = MaxWallSecondsOpt,
     package_index: Path | None = PackageIndexOpt,
     triage_model: str | None = TriageOpt,
+    report_format: str = typer.Option("console", "--format", help="출력 형식 (console, json). json이면 보고서를 표준 출력에, 안내를 표준 오류에 씁니다"),
+    only: str | None = OnlyOpt,
 ):
     """
     프로젝트의 보안 약점과 품질 결함을 신속 진단합니다. (CI/CD 적합)
     """
+    if report_format not in ("console", "json"):
+        raise typer.BadParameter("check의 출력 형식은 console 또는 json입니다. 다른 형식은 `iron-laws audit --format`을 쓰십시오", param_hint="--format")
+    rule_ids = _rule_ids(only) if only is not None else None
     scanner = _build_scanner(ScanRequest(path, config=config, search_parents=search_parents, baseline=baseline, changed_since=changed_since, respect_gitignore=respect_gitignore, contract=contract, contract_mode=contract_mode, approvals=approvals, gates=_gates(max_unknown, max_unverified), package_index=package_index, max_wall_seconds=max_wall_seconds, allowed_signers=allowed_signers, require_signed_approvals=require_signed_approvals, build_manifest=build_manifest, require_full_coverage=require_full_coverage, trusted_ref=trusted_ref, cache_dir=cache_dir, impact_since=impact_since))
     if fail_on is not None:
         scanner.config.fail_on = fail_on
@@ -106,7 +120,11 @@ def check_command(
             err.print(f"[dim]LLM 검토 의견 {attached}건을 붙였습니다(판정은 바꾸지 않았습니다).[/dim]")
         except TriageError as e:
             err.print(f"[yellow]{escape(str(e))} 검토 의견 없이 계속합니다.[/yellow]")
-    print_console_report(report, limit)
+    displayed = _show_only(report, rule_ids) if rule_ids is not None else report
+    if report_format == "json":
+        sys.stdout.write(generate_json_report(displayed) + "\n")
+    else:
+        print_console_report(displayed, limit)
     _check_completion(report, allow_empty)
 
     if not report.summary.is_passed:
@@ -117,8 +135,29 @@ def check_command(
         err.print(
             f"[bold red]오철칙 기준 미달 (등급: {report.summary.grade})로 인해 점검이 실패했습니다.[/bold red]"
         )
+        if report_format == "console" and baseline is None and path.is_dir():
+            _first_run_advice(report, scanner, path)
         sys.exit(1)
     sys.exit(0)
+
+
+URGENT_LIMIT = 5
+
+
+def _first_run_advice(report: AuditReport, scanner: AuditScanner, path: Path) -> None:
+    """기준선 없이 실패했을 때, 먼저 고칠 지적과 지금 있는 지적을 기준선으로 남기는 방법을 알려 준다"""
+    urgent = [v for v in report.violations if v.severity is Severity.CRITICAL and v.confidence is Confidence.CONFIRMED]
+    if urgent:
+        err.print(f"\n먼저 고칠 CRITICAL 확정 지적 {len(urgent)}건:")
+        for v in urgent[:URGENT_LIMIT]:
+            err.print(Text(f"  - {v.rule_id} {display_text(v.file_path.as_posix())}:{v.line_number}"))
+        if len(urgent) > URGENT_LIMIT:
+            err.print(f"  - … 외 {len(urgent) - URGENT_LIMIT}건")
+    where = escape(shlex.quote(path.as_posix()))
+    err.print(f"\n지금 있는 지적은 기록해 두고 새로 생긴 지적만 막으려면:\n  iron-laws baseline create {where}\n  iron-laws check {where} --baseline {DEFAULT_BASELINE_FILE}", soft_wrap=True)
+    ignored = scanner.scanned_but_gitignored()
+    if ignored:
+        err.print(f"\n점검한 파일 가운데 {ignored}개는 .gitignore에 걸립니다. 빼고 점검하려면 --respect-gitignore를 붙이십시오.")
 
 
 @app.command("audit")

@@ -219,6 +219,13 @@ class ScanFileReader:
                 else:
                     self._unscanned_ext[fpath.suffix.lower() or "(확장자 없음)"] += 1
 
+    def scanned_but_gitignored(self) -> int:
+        """마지막 점검에서 읽은 파일 가운데 .gitignore에 걸리는 것의 수. .gitignore를 적용한 점검이면 0이다"""
+        if self.config.respect_gitignore:
+            return 0
+        patterns = self._load_gitignore()
+        return sum(1 for path in self.scanned_paths if matches_gitignore(patterns, path))
+
     def _load_gitignore(self) -> list[str]:
         if getattr(self, "trusted_ref", None) is not None:
             return list(self.trusted_ref.gitignore_lines)  # 점검 대상이 바꾼 .gitignore로 파일을 빼지 못하게 기준 ref의 것을 쓴다

@@ -2,7 +2,7 @@
   "mcpServers": {
     "iron-laws": {
       "command": "iron-laws",
-      "args": ["mcp", "--root", "${CLAUDE_PROJECT_DIR}"]
+      "args": ["mcp", "--root", "${CLAUDE_PROJECT_DIR:-.}"]
     }
   }
 }

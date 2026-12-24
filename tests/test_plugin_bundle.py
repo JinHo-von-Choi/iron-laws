@@ -29,5 +29,8 @@ def test_plugin_hooks_match_the_documented_claude_code_settings():
 
 
 def test_mcp_server_is_limited_to_the_project_folder():
-    server = load(".mcp.json")["mcpServers"]["iron-laws"]
-    assert server["command"] == "iron-laws" and server["args"] == ["mcp", "--root", "${CLAUDE_PROJECT_DIR}"]
+    """플러그인에서는 CLAUDE_PROJECT_DIR가 프로젝트 경로로 바뀐다. 저장소를 직접 열면 이 변수가 없어서 현재 폴더를 기본값으로 쓴다"""
+    plugin = load(load(".claude-plugin/plugin.json")["mcpServers"])["mcpServers"]["iron-laws"]
+    project = load(".mcp.json")["mcpServers"]["iron-laws"]
+    assert plugin["command"] == project["command"] == "iron-laws"
+    assert plugin["args"] == ["mcp", "--root", "${CLAUDE_PROJECT_DIR}"] and project["args"] == ["mcp", "--root", "${CLAUDE_PROJECT_DIR:-.}"]

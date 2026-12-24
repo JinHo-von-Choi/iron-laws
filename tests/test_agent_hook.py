@@ -197,6 +197,25 @@ def test_existing_findings_in_baseline_do_not_block(tmp_path: Path):
     assert result.exit_code == 2 and "app/main.py:8" in result.stderr  # 새로 생긴 지적만 알린다
 
 
+def test_without_a_baseline_only_findings_added_since_the_session_commit_block(tmp_path: Path):
+    source = tmp_path / "app" / "main.py"
+    source.parent.mkdir()
+    source.write_text(RISKY, encoding="utf-8")
+    _git(tmp_path, "init", "-q")
+    _git(tmp_path, "add", "-A")
+    _git(tmp_path, "commit", "-qm", "a")
+    source.write_text("# 머리말\n" + RISKY, encoding="utf-8")
+    first = _edit("head-1", tmp_path, "app/main.py")
+    assert first.exit_code == 0 and "이번 편집 전부터 있던 지적이 1건" in first.stdout
+    assert _edit("head-1", tmp_path, "app/main.py").stdout == ""  # 같은 알림은 세션에서 한 번만 한다
+    source.write_text(RISKY + "\ndef again():\n    os.system('rm ' + request.args['f'])\n", encoding="utf-8")
+    second = _edit("head-1", tmp_path, "app/main.py")
+    assert second.exit_code == 2 and "app/main.py:8" in second.stderr and "app/main.py:5" not in second.stderr
+    _git(tmp_path, "commit", "-qam", "b")
+    stop = _run("claude-code", {"hook_event_name": "Stop", "session_id": "head-1", "cwd": str(tmp_path)})
+    assert stop.exit_code == 2 and "app/main.py:8" in stop.stderr  # 세션 중에 커밋해도 새 지적으로 남는다
+
+
 def test_copied_baseline_finding_in_another_file_blocks(tmp_path: Path):
     (tmp_path / "app").mkdir()
     (tmp_path / "app" / "main.py").write_text(RISKY, encoding="utf-8")

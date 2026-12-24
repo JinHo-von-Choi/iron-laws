@@ -90,6 +90,9 @@ class SqlInjectionRule(SinkRule):
     sql_fragment_callee = re.compile(LARAVEL_RAW_SQL)
     placeholder_re = re.compile(r"\$\d+|%s|%\(\w+\)s|\?|:\w+|@\w+")
 
+    query_builder = re.compile(r"(?<![\w\"'])(?:sa\.|sqlalchemy\.|sql\.)?(?:select|insert|update|delete)\(\s*[A-Za-z_][\w.]*\s*[,)]")
+    raw_fragment = re.compile(r"\b(?:text|literal_column|raw|TextClause)\(|[\"'](?i:\s*(?:select|insert|update|delete)\s)")
+
     def guard_verdict(self, src: SourceFile, call: Call, arg: Node, facts: dict[str, PassFacts]) -> str | None:
         return quote_guard_verdict(self, facts, _context_text(src, arg))
     migration_path_re = re.compile(r"(?i)(migration|alembic|versions|flyway|liquibase|schema|seed)")
@@ -98,6 +101,8 @@ class SqlInjectionRule(SinkRule):
         if call.callee.startswith("Promise."):
             return True  # Promise.all(...)은 DB의 all()이 아니다
         context = _context_text(src, arg)
+        if src.lang is Lang.PYTHON and self.query_builder.search(context) and not self.raw_fragment.search(context):
+            return True  # SQLAlchemy가 만든 질의다. 값은 자동으로 바인딩된다
         if src.lang is Lang.JAVA and flow is Flow.DYNAMIC and is_closed_java(src, arg):
             return True
         if flow is not Flow.TAINTED:
@@ -176,6 +181,13 @@ class CodeInjectionRule(SinkRule):
     ]
     SPEL_STANDARD = re.compile(r"\bStandardEvaluationContext\b")
     EVAL_METHODS = frozenset({"getValue", "setValue", "getValueType"})
+
+    def skip_hit(self, src: SourceFile, call: Call, arg: Node, flow: Flow) -> bool:
+        """setTimeout(debounce(() => ...))처럼 함수를 감싸 만든 함수를 넘긴 호출은 문자열을 실행하지 않는다"""
+        if call.callee not in ("setTimeout", "setInterval") or arg.type != "call_expression":
+            return False
+        passed = arg.child_by_field_name("arguments")
+        return passed is not None and any(n.type in ("arrow_function", "function_expression", "function") for n in passed.named_children)
 
     def guard_verdict(self, src: SourceFile, call: Call, arg: Node, facts: dict[str, PassFacts]) -> str | None:
         """값이 문자열 리터럴 하나인지(앞뒤 따옴표, 안쪽에 같은 따옴표 없음) 확인한 검사는 확인 필요로 낮춘다"""

@@ -41,6 +41,7 @@ class BaseRule(ABC):
     gov_standard: GovStandard | None
     layer: RuleLayer = RuleLayer.STANDARD
     include_tests: bool = False
+    grades_test_modules: bool = False  # 참이면 소스 파일 안에 둔 시험 모듈의 등급을 규칙이 스스로 정한다
     version: int = 1  # 규칙의 판정 의미가 바뀌면 올린다. 기준선(baseline)의 기존 지적을 다시 검토하게 만든다
     sensitive_snippet: bool = False  # 코드 줄에 비밀값이 들어 있을 수 있어 출력 전에 가린다
     languages: frozenset[Lang] | None = None

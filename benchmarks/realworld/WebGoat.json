@@ -1,21 +1,21 @@
 {
- "tool_version": "1.15.1",
+ "tool_version": "1.15.2",
  "commit": "10cecda8b93f9ea1439188a6257dfb7fc9c954d5",
  "rule_versions": {
-  "IL-101": 1,
-  "IL-108": 1,
-  "IL-102": 3,
+  "IL-101": 2,
+  "IL-108": 2,
+  "IL-102": 4,
   "IL-103": 1,
-  "IL-104": 2,
+  "IL-104": 3,
   "IL-105": 1,
-  "IL-106": 1,
+  "IL-106": 2,
   "IL-107": 2,
   "IL-109": 1,
   "IL-110": 1,
-  "IL-111": 1,
+  "IL-111": 2,
   "IL-112": 2,
   "IL-113": 1,
-  "IL-114": 1,
+  "IL-114": 2,
   "AI-123": 2,
   "IL-531": 2,
   "IL-512": 4,
@@ -25,24 +25,24 @@
   "IL-509": 2,
   "IL-510": 1,
   "IL-527": 4,
-  "IL-501": 5,
+  "IL-501": 6,
   "IL-503": 4,
-  "IL-504": 4,
-  "IL-502": 7,
+  "IL-504": 5,
+  "IL-502": 8,
   "IL-513": 3,
   "IL-536": 2,
-  "IL-505": 4,
-  "IL-506": 3,
+  "IL-505": 5,
+  "IL-506": 4,
   "IL-507": 4,
   "IL-511": 4,
   "IL-534": 1,
-  "IL-535": 1,
+  "IL-535": 2,
   "IL-515": 4,
   "IL-516": 2,
   "IL-517": 1,
   "IL-518": 2,
   "IL-519": 1,
-  "IL-520": 1,
+  "IL-520": 2,
   "IL-521": 1,
   "IL-522": 1,
   "IL-523": 1,
@@ -51,27 +51,30 @@
   "IL-528": 1,
   "IL-529": 1,
   "AI-109": 1,
-  "AI-112": 3,
+  "AI-112": 4,
   "AI-113": 3,
   "AI-108": 1,
   "IL-525": 3,
   "AI-115": 2,
   "AI-127": 1,
-  "AI-101": 3,
-  "AI-102": 1,
-  "AI-103": 1,
+  "AI-101": 4,
+  "AI-102": 2,
+  "AI-103": 2,
   "AI-105": 1,
   "AI-106": 2,
-  "AI-110": 1,
-  "AI-104": 1,
+  "AI-110": 2,
+  "AI-104": 2,
   "AI-114": 1,
+  "AI-130": 1,
+  "AI-131": 1,
+  "AI-132": 1,
   "AI-126": 1,
   "AI-111": 1,
   "AI-124": 3,
   "AI-125": 2,
   "AI-129": 1,
   "AIA-101": 1,
-  "AIA-102": 2,
+  "AIA-102": 3,
   "AIA-111": 1,
   "AIA-106": 1,
   "AIA-110": 1,
@@ -81,6 +84,7 @@
   "AIA-107": 1,
   "AIA-108": 2,
   "AIA-109": 1,
+  "AIA-112": 1,
   "IL-530": 2,
   "AI-118": 1,
   "AI-119": 1,
@@ -172,13 +176,6 @@
    "AI-112",
    "src/main/java/org/owasp/webgoat/lessons/logging/LogBleedingTask.java",
    31,
-   "HIGH",
-   "CONFIRMED"
-  ],
-  [
-   "AI-112",
-   "src/main/java/org/owasp/webgoat/lessons/pathtraversal/ProfileUploadRetrieval.java",
-   75,
    "HIGH",
    "CONFIRMED"
   ],
@@ -345,27 +342,6 @@
   ],
   [
    "IL-101",
-   "src/main/java/org/owasp/webgoat/lessons/commandinjection/CommandInjectionTask4Service.java",
-   114,
-   "CRITICAL",
-   "CONFIRMED"
-  ],
-  [
-   "IL-101",
-   "src/main/java/org/owasp/webgoat/lessons/cryptography/CryptoUtil.java",
-   49,
-   "CRITICAL",
-   "CONFIRMED"
-  ],
-  [
-   "IL-101",
-   "src/main/java/org/owasp/webgoat/lessons/cryptography/CryptoUtil.java",
-   137,
-   "CRITICAL",
-   "CONFIRMED"
-  ],
-  [
-   "IL-101",
    "src/main/java/org/owasp/webgoat/lessons/jwt/JWTRefreshEndpoint.java",
    45,
    "CRITICAL",
@@ -429,99 +405,8 @@
   ],
   [
    "IL-101",
-   "src/main/resources/i18n/messages_de.properties",
-   11,
-   "CRITICAL",
-   "CONFIRMED"
-  ],
-  [
-   "IL-101",
-   "src/main/resources/i18n/messages_nl.properties",
-   8,
-   "CRITICAL",
-   "CONFIRMED"
-  ],
-  [
-   "IL-101",
-   "src/main/resources/i18n/messages_nl.properties",
-   17,
-   "CRITICAL",
-   "CONFIRMED"
-  ],
-  [
-   "IL-101",
    "src/main/resources/lessons/jwt/js/jwt-refresh.js",
    10,
-   "CRITICAL",
-   "CONFIRMED"
-  ],
-  [
-   "IL-101",
-   "src/main/resources/webgoat/static/js/libs/mode-java.js",
-   445,
-   "CRITICAL",
-   "CONFIRMED"
-  ],
-  [
-   "IL-101",
-   "src/main/resources/webgoat/static/js/libs/mode-java.js",
-   465,
-   "CRITICAL",
-   "CONFIRMED"
-  ],
-  [
-   "IL-101",
-   "src/main/resources/webgoat/static/js/libs/mode-java.js",
-   468,
-   "CRITICAL",
-   "CONFIRMED"
-  ],
-  [
-   "IL-101",
-   "src/main/resources/webgoat/static/js/libs/mode-java.js",
-   471,
-   "CRITICAL",
-   "CONFIRMED"
-  ],
-  [
-   "IL-101",
-   "src/main/resources/webgoat/static/js/libs/mode-java.js",
-   474,
-   "CRITICAL",
-   "CONFIRMED"
-  ],
-  [
-   "IL-101",
-   "src/main/resources/webgoat/static/js/libs/mode-java.js",
-   478,
-   "CRITICAL",
-   "CONFIRMED"
-  ],
-  [
-   "IL-101",
-   "src/main/resources/webgoat/static/js/libs/mode-java.js",
-   480,
-   "CRITICAL",
-   "CONFIRMED"
-  ],
-  [
-   "IL-101",
-   "src/main/resources/webgoat/static/js/libs/mode-java.js",
-   483,
-   "CRITICAL",
-   "CONFIRMED"
-  ],
-  [
-   "IL-101",
-   "src/main/resources/webgoat/static/js/libs/mode-java.js",
-   487,
-   "CRITICAL",
-   "CONFIRMED"
-  ],
-  [
-   "IL-101",
-   "src/main/resources/webgoat/static/js/libs/mode-java.js",
-   489,
    "CRITICAL",
    "CONFIRMED"
   ],
@@ -738,21 +623,7 @@
   [
    "IL-102",
    "src/main/java/org/owasp/webgoat/lessons/cryptography/HashingAssignment.java",
-   30,
-   "MEDIUM",
-   "REVIEW"
-  ],
-  [
-   "IL-102",
-   "src/main/java/org/owasp/webgoat/lessons/cryptography/HashingAssignment.java",
    39,
-   "CRITICAL",
-   "CONFIRMED"
-  ],
-  [
-   "IL-102",
-   "src/main/resources/lessons/cryptography/html/Cryptography.html",
-   11,
    "CRITICAL",
    "CONFIRMED"
   ],
@@ -788,8 +659,8 @@
    "IL-104",
    "src/main/java/org/owasp/webgoat/lessons/hijacksession/cas/HijackSessionAuthenticationProvider.java",
    56,
-   "HIGH",
-   "CONFIRMED"
+   "MEDIUM",
+   "REVIEW"
   ],
   [
    "IL-104",
@@ -860,34 +731,6 @@
    34,
    "MEDIUM",
    "REVIEW"
-  ],
-  [
-   "IL-114",
-   "src/main/java/org/owasp/webgoat/lessons/missingac/MissingFunctionACUsers.java",
-   38,
-   "HIGH",
-   "CONFIRMED"
-  ],
-  [
-   "IL-114",
-   "src/main/java/org/owasp/webgoat/lessons/missingac/MissingFunctionACUsers.java",
-   39,
-   "HIGH",
-   "CONFIRMED"
-  ],
-  [
-   "IL-114",
-   "src/main/java/org/owasp/webgoat/lessons/missingac/MissingFunctionACUsers.java",
-   42,
-   "HIGH",
-   "CONFIRMED"
-  ],
-  [
-   "IL-114",
-   "src/main/java/org/owasp/webgoat/lessons/missingac/MissingFunctionACUsers.java",
-   45,
-   "HIGH",
-   "CONFIRMED"
   ],
   [
    "IL-501",
@@ -1072,13 +915,6 @@
    "CONFIRMED"
   ],
   [
-   "IL-504",
-   "src/main/java/org/owasp/webgoat/lessons/commandinjection/CommandInjectionTask5Evaluation.java",
-   60,
-   "CRITICAL",
-   "CONFIRMED"
-  ],
-  [
    "IL-505",
    "src/main/resources/lessons/clientsidefiltering/js/clientSideFiltering.js",
    6,
@@ -1145,22 +981,22 @@
    "IL-506",
    "src/main/java/org/owasp/webgoat/lessons/challenges/challenge2/ChainedFetchService.java",
    96,
-   "HIGH",
-   "CONFIRMED"
+   "MEDIUM",
+   "REVIEW"
   ],
   [
    "IL-506",
    "src/main/java/org/owasp/webgoat/lessons/challenges/challenge2/FeedImportEndpoint.java",
    31,
-   "HIGH",
-   "CONFIRMED"
+   "MEDIUM",
+   "REVIEW"
   ],
   [
    "IL-506",
    "src/main/java/org/owasp/webgoat/lessons/challenges/challenge2/NorthstarEndpoints.java",
    20,
-   "HIGH",
-   "CONFIRMED"
+   "MEDIUM",
+   "REVIEW"
   ],
   [
    "IL-506",
@@ -1180,57 +1016,57 @@
    "IL-506",
    "src/main/java/org/owasp/webgoat/lessons/openredirect/OpenRedirectMitigationCheck.java",
    45,
-   "HIGH",
-   "CONFIRMED"
+   "MEDIUM",
+   "REVIEW"
   ],
   [
    "IL-506",
    "src/main/java/org/owasp/webgoat/lessons/openredirect/OpenRedirectTask1.java",
    40,
-   "HIGH",
-   "CONFIRMED"
+   "MEDIUM",
+   "REVIEW"
   ],
   [
    "IL-506",
    "src/main/java/org/owasp/webgoat/lessons/openredirect/OpenRedirectTask2.java",
    44,
-   "HIGH",
-   "CONFIRMED"
+   "MEDIUM",
+   "REVIEW"
   ],
   [
    "IL-506",
    "src/main/java/org/owasp/webgoat/lessons/openredirect/OpenRedirectTask3.java",
    48,
-   "HIGH",
-   "CONFIRMED"
+   "MEDIUM",
+   "REVIEW"
   ],
   [
    "IL-506",
    "src/main/java/org/owasp/webgoat/lessons/openredirect/OpenRedirectTask4.java",
    56,
-   "HIGH",
-   "CONFIRMED"
+   "MEDIUM",
+   "REVIEW"
   ],
   [
    "IL-506",
    "src/main/java/org/owasp/webgoat/lessons/openredirect/OpenRedirectTask4.java",
    67,
-   "HIGH",
-   "CONFIRMED"
+   "MEDIUM",
+   "REVIEW"
   ],
   [
    "IL-506",
    "src/main/java/org/owasp/webgoat/lessons/pathtraversal/ProfileUploadRetrieval.java",
    111,
-   "HIGH",
-   "CONFIRMED"
+   "MEDIUM",
+   "REVIEW"
   ],
   [
    "IL-506",
    "src/main/java/org/owasp/webgoat/lessons/pathtraversal/ProfileUploadRetrieval.java",
    115,
-   "HIGH",
-   "CONFIRMED"
+   "MEDIUM",
+   "REVIEW"
   ],
   [
    "IL-506",

@@ -46,7 +46,7 @@ class DeserializationRule(BaseRule):
     sinks = [
         Sink.of(PY, r"^(pickle\.(loads?|Unpickler)|cPickle\.loads?|marshal\.loads?|shelve\.open|jsonpickle\.decode|dill\.loads?|yaml\.(load|unsafe_load|full_load)|torch\.load|pandas\.read_pickle|joblib\.load)$", None),
         Sink.of(JS, r"(^|\.)(unserialize|deserialize)$", None),
-        Sink.of(JAVA, r"(^|\.)(readObject|readUnshared)$|^newXMLDecoder$|(^|\.)(enableDefaultTyping|activateDefaultTyping)$", None),
+        Sink.of(JAVA, r"(^|\.)(readObject|readUnshared)$|^newXMLDecoder$|^(?!SecurityJackson2Modules\.)(?:.*\.)?(enableDefaultTyping|activateDefaultTyping)$", None),
         Sink.of(CS, r"^new(BinaryFormatter|NetDataContractSerializer|SoapFormatter|LosFormatter|ObjectStateFormatter)$", None),
         Sink.of(PHP, r"^unserialize$", None),
     ]
@@ -345,6 +345,7 @@ class NullDereferenceRule(BaseRule):
 
 
 class DebugCodeRule(BaseRule):
+    version = 2
     rule_id = "IL-520"
     name = "제거되지 않고 남은 디버그 코드 탐지"
     iron_law = IronLaw.LAW_5
@@ -363,6 +364,9 @@ class DebugCodeRule(BaseRule):
         (re.compile(r"NODE_ENV\s*[=:]\s*['\"]?development|ASPNETCORE_ENVIRONMENT\s*[=:]\s*['\"]?Development|FLASK_ENV\s*[=:]\s*['\"]?development|APP_DEBUG\s*=\s*true"), "개발 환경 설정이 배포 파일에 있습니다.", Severity.MEDIUM),
     ]
 
+    # 이름으로 개발용임을 밝힌 설정 파일: settings/dev.py, config/local.py, settings_development.py
+    dev_settings = re.compile(r"(?i)(?:^|/)(?:settings?|configs?|configuration)(?:/|[_.])(?:dev|develop|development|local|debug)\.\w+$")
+
     # 위 패턴에 반드시 하나는 들어가는 낱말
     words = ("debug", "breakpoint", "pdb", "phpinfo", "var_dump", "print_r", "var_export", "developerexceptionpage", "pprof", "dbg!", "node_env", "aspnetcore_environment", "flask_env")
 
@@ -374,6 +378,10 @@ class DebugCodeRule(BaseRule):
                     if src.is_test:
                         break
                     if src.kind == "env" and "DEBUG" not in line and "ENVIRONMENT" not in line and "NODE_ENV" not in line:
+                        break
+                    if self.dev_settings.search(src.path.as_posix()):
+                        message = f"개발용 설정 파일입니다. {message} 운영에서 이 파일을 읽지 않는지 확인하십시오."
+                        found.append(self.at_line(src, idx, message, severity=Severity.MEDIUM, confidence=Confidence.REVIEW))
                         break
                     found.append(self.at_line(src, idx, message, severity=severity))
                     break

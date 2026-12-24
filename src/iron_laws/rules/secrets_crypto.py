@@ -8,10 +8,15 @@
 import base64
 import json
 import re
+import zlib
+
+from tree_sitter import Node
 
 from iron_laws.core.models import Confidence, IronLaw, Severity, Violation
+from iron_laws.core.paths import is_dev_path
 from iron_laws.core.textlines import split_lines
 from iron_laws.engine.ast_tools import (
+    FUNCTION_TYPES,
     Call,
     enclosing_function,
     is_literal,
@@ -32,7 +37,7 @@ PLACEHOLDER_RE = re.compile(
     r"<[^>]*>|\*{3,}|\bnone\b|\bnull\b|\bundefined\b|\btrue\b|\bfalse\b|^\s*$|replace[_-]?me|insert[_-]|"
     r"redacted|secret_here|your_|enter_|\$\{|\$\(|^\$\w|\{\{|%\(|%s|\.\.\."
 )
-ENV_TEMPLATE_RE = re.compile(r"(?i)\.env\.(example|sample|template|dist|defaults)$|\.example$|\.sample$")
+ENV_TEMPLATE_RE = re.compile(r"(?i)\.env\.(example|sample|template|dist|defaults)(?:\.\w+)*$|\.example$|\.sample$")
 
 SECRET_NAME = (
     r"(?:pass(?:word|wd)?|pwd|secret(?:[_-]?key)?|api[_-]?key|apikey|access[_-]?key|private[_-]?key|"
@@ -71,7 +76,7 @@ SIGNATURES: list[tuple[str, re.Pattern[str], Severity]] = [
     ),
     (
         "자격 증명이 포함된 접속 문자열",
-        re.compile(r"(?i)\bjdbc:[a-z0-9:]+[^\s'\"]*[?;&]password=(?P<pw>[^\s&;'\"]{3,})"),
+        re.compile(r"(?i)\bjdbc:[^\s'\"?;&]++(?:[?;&](?!password=)[^\s'\"?;&]*+)*+[?;&]password=(?P<pw>[^\s&;'\"]{3,})"),
         Severity.CRITICAL,
     ),
 ]
@@ -111,15 +116,44 @@ PATH_VALUE_RE = re.compile(r"(?:~|\.{1,2})?/(?:[a-z0-9_.\-]+/)+[\w.\-]*|/(?:etc|
 REGEX_VALUE_RE = re.compile(r"\\[dwsbDWSB]|\[\^?\w-\w|^\^.*\$$")
 # 숫자와 기호 없이 낱말 둘 이상으로 된 값은 화면 문구다("New password", "Wrong password.")
 WORDS_VALUE_RE = re.compile(r"[A-Za-z][A-Za-z'\-/]*(?: [A-Za-z'\-/]+)+[.!:]*")
-# 의존성 버전 범위("^0.2.1", "~1.7.12", "workspace:*")
-VERSION_VALUE_RE = re.compile(r"(?:[~^]|[<>]=?)?\s*v?\d+(?:\.(?:\d+|x|\*)){1,3}(?:-[\w.]+)?|(?:workspace|npm|file|link):\S*")
+# 소문자로 시작하는 낱말 여러 개는 암호문일 수 있다(password: 'correct horse battery staple')
+PASSPHRASE_RE = re.compile(r"[a-z][^\s'\"]*(?: [^\s'\"]+)+")
+# 스크립트를 실행하는 명령("reset-password": "node tools/reset.js")
+COMMAND_VALUE_RE = re.compile(r"[\w./\-]+ (?:.* )?[\w./\-]+\.(?:[cm]?[jt]s|py|sh|rb|php)(?: .*)?")
+# 값이 스스로 시험용이라고 밝힌 비밀번호("testpassword", "V1-Test-Password"). "test1234"처럼 실제로 쓰일 수 있는 약한 값은 넣지 않는다
+TEST_VALUE_RE = re.compile(r"(?i)(?<![a-z])test[_\- ]?(?:password|passwd|pass|pwd|secret|key|token)(?![a-z])|[a-z][_\-]test['\"]?\s*$")
+FAKE_VALUE_RE = re.compile(r"(?i)(?<![a-z])fake|not[_\- ]a[_\- ]real")
+DEMO_NAME_RE = re.compile(r"(?i)(?<![a-z])demo_?(?:account_?|user_?)?(?:password|passwd|pwd)")
+# 파일 이름이나 변수 이름이 시험용임을 밝힌 값(scripts/smoke_test.sh, TEST_DATABASE_URL)
+TEST_FILE_RE = re.compile(r"(?i)(?:^|[._\-])(?:tests?|e2e)[._\-]")
+TEST_NAME_RE = re.compile(r"(?<![A-Za-z0-9])(?:TEST|E2E)_[A-Z0-9_]+\\?['\"]?\s*[:=]")
+# 비밀 값이 아니라 이름을 적은 문자열: CSS 변수(--ui-color-link), 도메인을 붙인 표시 이름(example.com/access-token), RPC 경로(/pkg.Service/CreateToken)
+LABEL_VALUE_RE = re.compile(r"--[a-z][\w\-]*|[a-z][a-z\-]*(?:\.[a-z][a-z\-]*)+/[a-z][a-z.\-]*|/[A-Za-z_.]+(?:/[A-Za-z_.]+)+|[a-z][a-z\-]*(?:/[a-z][a-z\-]*)+|/[a-z]+(?:-[a-z]+)+|(?:/:?[A-Za-z]+(?:[-_][A-Za-z]+)*){2,}|[\w\-/.]+\.(?:md|html?|ya?ml|json|txt|png|svg)")
+# 비밀 값이 들어 있지 않은 웹 주소, PHP 클래스 이름, 글자표
+PLAIN_URL_RE = re.compile(r"https?://[^\s@?#]+")
+CLASS_NAME_RE = re.compile(r"\\{0,2}[A-Za-z_]\w*(?:\\{1,2}[A-Za-z_]\w*)+|[a-z_]+(?:\.[A-Za-z_]+)+")
+# 입력 검사 규칙을 이어 적은 값("required|string|min:16")과 알고리즘 이름
+RULE_LIST_RE = re.compile(r"[\w:,.]+(?:\|[\w:,.]+)+|(?i:sha-?(?:1|256|384|512)|md5|bcrypt|argon2(?:id?)?|scrypt)")
+# 비밀번호를 다루는 동작의 이름(RESET_PASSWORD = "reset_password")
+ACTION_NAME_RE = re.compile(r"(?i)^(?:reset|change|forgot|update|verify|confirm|create|refresh|revoke|set|check)")
+EXAMPLE_TEXT_RE = re.compile(r"(?i)\bfor example\b|\be\.g\.|\bsuch as\b|예를 들어|(?<![가-힣])예:")
+PASSPHRASE_NAME_RE = re.compile(r"(?i)(?:password|passwd|pwd|passphrase)$")
+# 의존성 버전 범위("^0.2.1", "~1.7.12", "workspace:*", NuGet의 "[10.0.14, 10.0.14]")
+VERSION_VALUE_RE = re.compile(r"(?:[~^]|[<>]=?)?\s*v?\d+(?:\.(?:\d+|x|\*)){1,3}(?:-[\w.]+)?|(?:workspace|npm|file|link):\S*|[\[(]\s*[\d.]*[\w.\-]*\s*,\s*[\d.]*[\w.\-]*\s*[\])]")
 CONNECTION_NAME_RE = re.compile(r"(?i)conn(?:ection)?[_-]?str(?:ing)?s?$")
 CONNECTION_SECRET_RE = re.compile(r"(?i)(?:password|pwd|accountkey|accesskey|sharedaccess\w*|secret)\s*=|://[^\s:/@]+:[^\s@/]+@")
-TRANSLATION_PATH_RE = re.compile(r"(?i)(?:^|/)(?:i18n|l10n|locales?|langs?|languages?|translations?|intl)/|(?:^|/)messages[_\-.][a-z]{2}\b")
+TRANSLATION_PATH_RE = re.compile(r"(?i)(?:^|/)(?:i18n|l10n|locales?|locali[sz]ations?|langs?|languages?|translations?|intl)/|(?:^|/)messages/[a-z]{2}(?:-\w+)?\.|(?:^|/)messages[_\-.][a-z]{2}\b")
 # 접속 문자열의 자리표시자(user:pass@host)와, 같은 컴퓨터로 접속하는 주소
 EXAMPLE_LOGIN_RE = re.compile(r"(?i)://(?:user(?:name)?|usr|login):(?:pass(?:word|wd)?|pwd?|secret)@")
 LOCAL_LOGIN_RE = re.compile(r"(?i)://[^\s:/@'\"]+:[^\s@/'\"]+@(?:localhost|127\.0\.0\.1|\[::1\])\b")
-PEM_HEADER_ONLY_RE = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----(?:\\r)?(?:\\n)?(?:[\"'`]|\s*(?:\.\.\.|…))")
+# 한 줄에 적은 개인키의 본문. 실제 키는 가장 짧은 것도 60자가 넘는다
+ONE_LINE_PEM_RE = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----(.*?)-----END ")
+UUID_VALUE_RE = re.compile(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
+# 비밀번호 관리 앱처럼 제품을 가리키는 이름(LastPass, SamsungPass, ApplePasswords, ChromePasswordManager)
+PRODUCT_NAME_RE = re.compile(r"(?i)pass(?:words?|xc|dx)?$|(?:manager|provider)$")
+# 설정이나 요청에서 값을 찾을 때 쓰는 이름을 담은 상수(KEY_DEVICE_PASSWORD = "devicePassword")
+NAMING_PREFIX_RE = re.compile(r"^(?:KEY|ATTR|ATTRIBUTE|PARAM|FIELD|HEADER|PROP|PROPERTY|CLAIM|COLUMN)_")
+PEM_HEADER_ONLY_RE = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----(?:\\r)?(?:\\n)?(?:[\"'`}\)]|\s*(?:\.\.\.|…|\*{3,}))")
 PEM_BODY_RE = re.compile(r"[A-Za-z0-9+/]{40,}")
 # CI가 작업마다 새로 띄웠다가 지우는 데이터베이스·메시지 큐의 접속 비밀번호
 CI_SERVICE_NAME_RE = re.compile(r"(?i)^(?:postgres|pg|mysql|mariadb|mssql|sa|mongo|redis|rabbitmq|db)\w*(?:password|passwd|pass|pwd)$")
@@ -133,8 +167,27 @@ def signature_in(text: str) -> tuple[str, Severity] | None:
             continue
         if "pw" in pattern.groupindex and (_is_placeholder(m.group("pw")) or EXAMPLE_LOGIN_RE.search(m.group(0)) or re.fullmatch(r"[\[{(]\w+[\])}]|[A-Z_]*PASS(?:WORD|WD)?", m.group("pw"))):
             continue
+        if m.group(0).startswith(("AKIA", "ASIA")) and m.group(0).endswith("EXAMPLE"):
+            continue  # AWS 문서가 예시로 쓰는 키
         return desc, severity
     return None
+
+
+GITHUB_CHECKED_RE = re.compile(r"\bgh[po]_([A-Za-z0-9]{30})([A-Za-z0-9]{6})\b")
+BASE62 = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+
+
+def invalid_github_token(line: str) -> bool:
+    """GitHub 토큰의 끝 여섯 글자는 앞 서른 글자의 CRC32다. 이 줄의 토큰이 모두 맞지 않으면 GitHub이 발급한 토큰이 아니다"""
+    tokens = GITHUB_CHECKED_RE.findall(line)
+    for body, tail in tokens:
+        number, digits = zlib.crc32(body.encode()), ""
+        while number:
+            number, rest = divmod(number, 62)
+            digits = BASE62[rest] + digits
+        if digits.rjust(6, "0") == tail:
+            return False
+    return bool(tokens)
 
 
 # 이름에 비밀을 뜻하는 낱말이 있어도 값은 비밀이 아닌 설정(TOKEN_TTL, SECRET_PATH, MAX_TOKENS)
@@ -151,6 +204,7 @@ def names_secret(name: str) -> bool:
 class HardcodedSecretRule(BaseRule):
     version = 2
     rule_id = "IL-101"
+    grades_test_modules = True
     sensitive_snippet = True
     name = "하드코딩된 패스워드 및 비밀키 탐지"
     iron_law = IronLaw.LAW_1
@@ -176,10 +230,22 @@ class HardcodedSecretRule(BaseRule):
                 signature = None  # 머리글만 붙이거나 떼는 코드이거나 입력 예시다. 키 본문은 없다
             hit = signature or self._assignment_hit(src, line)
             if hit is None:
+                if self._passphrase(src, line):
+                    reported.add(idx)
+                    message = "비밀번호 자리에 여러 낱말로 된 값이 적혀 있습니다. 실제로 쓰는 암호문이면 환경변수나 비밀 저장소로 옮기십시오. 화면에 보여 주는 문구이면 문제가 아닙니다."
+                    found.append(self.at_line(src, idx, message, severity=Severity.MEDIUM, confidence=Confidence.REVIEW))
                 continue
             desc, severity = hit
             reported.add(idx)
-            if (signature is None or LOCAL_LOGIN_RE.search(line)) and (reason := self._disposable(src, line, idx)):
+            if signature and "GitHub" in desc and invalid_github_token(line):
+                message = "GitHub 토큰의 형식이지만 끝의 검사값이 맞지 않아, 지어낸 예시로 보입니다. 실제 토큰을 고쳐 적은 것이 아닌지 확인하십시오."
+                found.append(self.at_line(src, idx, message, severity=Severity.MEDIUM, confidence=Confidence.REVIEW))
+                continue
+            if signature and "테스트" in desc:
+                message = f"{desc}이(가) 코드에 직접 적혀 있습니다. 결제가 일어나지 않는 시험용 키이지만, 시험 계정의 자료는 이 키로 볼 수 있습니다. 공개해도 되는 계정인지 확인하십시오."
+                found.append(self.at_line(src, idx, message, severity=Severity.MEDIUM, confidence=Confidence.REVIEW))
+                continue
+            if (signature is None or LOCAL_LOGIN_RE.search(line) or FAKE_VALUE_RE.search(line) or "접속 문자열" in desc or self._short_pem(line)) and (reason := self._disposable(src, line, idx)):
                 found.append(self.at_line(src, idx, f"{desc}이(가) 코드에 직접 적혀 있습니다. {reason}", severity=Severity.MEDIUM, confidence=Confidence.REVIEW))
                 continue
             found.append(
@@ -189,15 +255,46 @@ class HardcodedSecretRule(BaseRule):
         return found
 
     @staticmethod
+    def _passphrase(src: SourceFile, line: str) -> bool:
+        """설정·데이터 파일의 비밀번호 항목에 적힌 여러 낱말 값인가. 번역 파일의 값은 화면 문구다"""
+        if src.kind not in ("yaml", "json", "properties", "toml", "env") or TRANSLATION_PATH_RE.search(src.path.as_posix()):
+            return False
+        assigned = ASSIGN_QUOTED_RE.search(line)
+        return assigned is not None and PASSPHRASE_NAME_RE.search(assigned.group("name").strip("\"'[]")) is not None \
+            and PASSPHRASE_RE.fullmatch(assigned.group("value")) is not None and COMMAND_VALUE_RE.fullmatch(assigned.group("value")) is None
+
+    @staticmethod
     def _disposable(src: SourceFile, line: str, line_number: int) -> str:
         """시험이나 CI에서만 쓰는 값이면 확인할 내용, 아니면 빈 글. 실제 키 형식과 맞는 값은 여기로 오지 않는다"""
         if src.is_test or src.path.name == "tests.py":  # Django가 앱마다 만드는 시험 파일
             return "시험 코드의 값입니다. 실제 서비스에서 쓰는 값과 같지 않은지 확인하십시오."
-        if src.lang is Lang.RUST and any("#[cfg(test)]" in text for text in src.code_lines[:line_number]):
+        if src.in_test_module(line_number):
             return "이 파일의 시험 모듈에 있는 값입니다. 실제 서비스에서 쓰는 값과 같지 않은지 확인하십시오."
         assigned = ASSIGN_BARE_RE.search(line) or ASSIGN_QUOTED_RE.search(line)
         service = LOCAL_LOGIN_RE.search(line) or assigned and CI_SERVICE_NAME_RE.match(assigned.group("name"))
-        if src.kind == "actions" and service and re.search(r"(?m)^\s+services:\s*$", src.text):
+        if TEST_FILE_RE.search(src.path.name) or TEST_NAME_RE.search(line):
+            return "시험용 파일이나 시험용 이름에 적은 값입니다. 실제 서비스에서 쓰는 값과 같지 않은지 확인하십시오."
+        if is_dev_path(src.path, src.lang is not None):
+            return "개발·시험·예시용 파일에 적은 값입니다. 실제 서비스에서 쓰는 값과 같지 않은지 확인하십시오."
+        if LOCAL_LOGIN_RE.search(line):
+            return "같은 컴퓨터에서만 접속하는 주소입니다. 운영 서버에서도 이 값을 쓰지 않는지 확인하십시오."
+        if EXAMPLE_TEXT_RE.search(line):
+            return "설명글에 예로 든 값으로 보입니다. 실제로 쓰는 값이 아닌지 확인하십시오."
+        if HardcodedSecretRule._short_pem(line):
+            return "개인키 본문이 실제 키보다 훨씬 짧습니다. 지어낸 예시인지 확인하십시오."
+        if assigned and UUID_VALUE_RE.fullmatch(assigned.group("value").strip("\"' ,;")) and PRODUCT_NAME_RE.search(assigned.group("name")):
+            return "비밀번호 자리에 UUID가 적혀 있습니다. 제품이나 장치를 구분하는 번호인지 확인하십시오."
+        if FAKE_VALUE_RE.search(line):
+            return "값이나 이름에 가짜라고 적혀 있습니다. 실제로 쓰는 값이 아닌지 확인하십시오."
+        if TEST_VALUE_RE.search(line):
+            return "값에 시험용이라고 적혀 있습니다. 다른 환경에서 쓰는 값과 같지 않은지 확인하십시오."
+        if assigned and DEMO_NAME_RE.search(assigned.group("name")):
+            return "공개 시연 계정의 비밀번호로 보입니다. 시연 환경에서만 쓰는 값인지 확인하십시오."
+        if assigned and re.search(r"(?i)api_?key", assigned.group("name")):
+            nearby = "\n".join(src.code_lines[max(0, line_number - 5) : line_number + 4])
+            if re.search(r"\bappId\b", nearby) and re.search(r"\bindexName\b", nearby):
+                return "Algolia 검색 화면의 키로 보입니다. 검색 전용 키는 공개해도 되지만 관리자 키는 안 됩니다. 어느 쪽인지 확인하십시오."
+        if src.kind == "actions" and service and re.search(r"(?m)^[ \t]++services:[ \t]*+$", src.text):
             return "CI가 작업마다 새로 띄우는 서비스의 비밀번호로 보입니다. 다른 환경에서 쓰는 값과 같지 않은지 확인하십시오."
         if src.kind == "actions" and assigned and re.search(r"(?i)(?<![a-z])(?:test|dummy|fake|not-for-production)(?![a-z])", assigned.group("value")):
             return "CI에서만 쓰는 시험용 값으로 보입니다. 다른 환경에서 쓰는 값과 같지 않은지 확인하십시오."
@@ -242,12 +339,33 @@ class HardcodedSecretRule(BaseRule):
     )
     # 설치 직후 그대로 쓰이는 일이 많은 기본 비밀번호
     DEFAULT_PASSWORDS = frozenset({"admin", "administrator", "root", "toor", "changeme", "guest"})
-    NON_SECRET_NAME_SUFFIX = re.compile(r"(?i)(tokenizer(?:_?(?:name|id|type|model))?|tokens?_?(?:count|limit|usage|budget)|(?:max|min|num|total)_?(?:\w+_)?tokens|hash|hashed|salt|policy|regex|pattern|prompt|placeholder|label|text|hint|description|message|title|help|error|invalid|required|purpose|identifier|kind|scheme|address)$")
+    NON_SECRET_NAME_SUFFIX = re.compile(r"(?i)(tokenizer(?:_?(?:name|id|type|model))?|tokens?_?(?:count|limit|usage|budget)|(?:max|min|num|total)_?(?:\w+_)?tokens|tokeni[sz]ed?|iterations?|rounds|attempts|retries|hash|hashed|salt|policy|regex|pattern|prompt|placeholder|label|text|hint|description|message|title|help|error|invalid|required|purpose|identifier|kind|scheme|address)$")
 
     @staticmethod
     def _translated(src: SourceFile, value: str) -> bool:
         """번역 파일에서 숫자가 없거나 띄어쓰기가 있는 값은 화면에 나가는 글이다(`password=Passwort`)"""
         return TRANSLATION_PATH_RE.search(src.path.as_posix()) is not None and (not re.search(r"\d", value) or " " in value.strip())
+
+    @staticmethod
+    def _short_pem(line: str) -> bool:
+        """한 줄에 적은 개인키의 본문이 실제 키라고 볼 수 없을 만큼 짧은가"""
+        body = ONE_LINE_PEM_RE.search(line)
+        return body is not None and len(re.sub(r"\\[rn]|[^A-Za-z0-9+/=]", "", body.group(1))) < 60
+
+    @staticmethod
+    def _repeats_name(name: str, value: str) -> bool:
+        """값이 이름을 다시 적은 식별자인가(AUTH_PASSWORD_RESET = "auth_password_reset_request")"""
+        words = re.findall(r"[a-z]+|[A-Z][a-z]*", value)
+        if re.search(r"(?i)(?<![a-z])(?:test|default|example|not-for|change-?me)(?![a-z])", value):
+            return False  # 이름이 들어 있어도 시험용이나 기본값으로 지은 비밀값이다
+        plain_name, plain_value = (re.sub(r"[^a-z]", "", text.lower()) for text in (re.sub(r"(?:Id|_ID)$", "", name), value))
+        if re.fullmatch(r"[A-Za-z]+(?:[_\-.+]+(?:[A-Za-z]+|\d+(?=[_\-.+])))*", value) is None or not plain_name:
+            return False
+        if NAMING_PREFIX_RE.match(name) and re.sub(r"[^a-z]", "", NAMING_PREFIX_RE.sub("", name).lower()) == plain_value:
+            return True
+        if plain_name == plain_value and len(re.findall(r"[A-Z][a-z]+", name)) >= 3:
+            return True
+        return plain_name in plain_value and (len(words) >= 3 or ACTION_NAME_RE.match(name) is not None)
 
     @classmethod
     def _plausible(cls, name: str, value: str) -> bool:
@@ -259,10 +377,16 @@ class HardcodedSecretRule(BaseRule):
             return False  # 비밀번호가 없는 접속 문자열(파일 DB, 통합 인증)
         if re.search(r"[()?]|\s\+\s|\+\s*$|^\s*\+|\.value\b", value) or any(ord(ch) > 127 for ch in value):
             return False  # 문자열 결합·코드 조각이거나 한글 등 사람이 읽는 문구
-        if re.fullmatch(r"[A-Z][A-Z0-9_]{4,}", value):
-            return False  # 환경변수 이름을 담은 상수
+        if re.fullmatch(r"[A-Z][A-Z0-9_]{4,}|(?:[A-Z][A-Z0-9]*-(?:[A-Z0-9]+-)*(?:ID|KEY|TOKEN|SECRET|PASSWORD)(?:,(?=[A-Z])|$))+", value):
+            return False  # 환경변수나 비밀 저장소 항목의 이름을 담은 상수
         if len(value.split()) >= 3 or WORDS_VALUE_RE.fullmatch(value) or PATH_VALUE_RE.fullmatch(value) or REGEX_VALUE_RE.search(value) or VERSION_VALUE_RE.fullmatch(value):
             return False  # 화면 문구, 파일 경로, 정규식, 의존성 버전
+        if PLAIN_URL_RE.fullmatch(value) and not re.search(r"/(?=[\w\-]*\d)[\w\-]{20,}(?:/|$)", value):
+            return False
+        if CLASS_NAME_RE.fullmatch(value) or RULE_LIST_RE.fullmatch(value) or re.search(r"[a-z_](?:ID|Id)$", bare_name) or "abcdefghijkl" in value.lower():
+            return False
+        if COMMAND_VALUE_RE.fullmatch(value) or LABEL_VALUE_RE.fullmatch(value) or cls._repeats_name(bare_name, value):
+            return False
         if re.fullmatch(r"(?:[A-Z_]+|[a-z_\-]+)[=:]", value):
             return False  # 뒤에 값을 붙이는 머리말("API_KEY=" + key)
         if re.fullmatch(r"(?i)[\"'\[]*(?:pass|pwd)[\"'\]]*", name) and re.fullmatch(r"[A-Za-z]+(?:[_\-][A-Za-z]+)*", value):
@@ -351,7 +475,7 @@ class HardcodedCredentialCompareRule(BaseRule):
         re.compile(rf"(?i)(?P<q>[\"'])(?P<v>[^\"']{{1,}})(?P=q)\.(?:equals|Equals)\(\s*(?P<l>{name_part})\s*\)"),
         re.compile(rf"(?i)\bstrcmp\(\s*(?P<l>{name_part})\s*,\s*(?P<q>[\"'])(?P<v>[^\"']{{1,}})(?P=q)\s*\)"),
     ]
-    skip_names = re.compile(r"(?i)(empty|length|type|name|kind|mode|field|status|state|placeholder|label|prefix)$")
+    skip_names = re.compile(r"(?i)strength|score|(empty|length|type|name|kind|mode|field|status|state|placeholder|label|prefix)$")
 
     def check(self, src: SourceFile) -> list[Violation]:
         if src.lang is None:
@@ -414,18 +538,35 @@ class InsecureCryptoRule(BaseRule):
     security_context = re.compile(r"(?i)pass(word|wd)?|pwd|secret|token|(?<!as)(?<!de)sign(?!al)|auth(?!or(?!iz))|credential|salt|hmac|session|cookie|jwt|login|hash_password")
     # 프로토콜이 알고리즘을 정해 두었거나, 값을 구분하는 데만 쓰는 해시. 바꿀 수 있는지, 보안에 쓰이는지 사람이 확인해야 한다
     # SHA-1의 충돌은 HMAC-SHA1을 위조하는 데 쓰이지 않는다. 그래도 새로 쓸 알고리즘은 아니므로 확인 대상으로 남긴다
-    fixed_or_identifier = re.compile(r"(?i)hmac\w*\(\s*[\"']sha-?1|hmac-?sha-?1|hashlib\.sha1\s*\)|totp|hotp|\botp\b|ntlm|gravatar|sec-websocket|258EAFA5|cache_?key|etag|checksum|finger_?print|dedup")
+    fixed_or_identifier = re.compile(r"(?i)hmac\w*\(\s*[\"']sha-?1|hmac\w*\([^\n]*[\"'](?:sha-?1|md5)|pwned|pwnd|(?:static::class|__class__|get_class\(\$this\))\s*\)|hmac-?sha-?1|hashlib\.sha1\s*\)|totp|hotp|\botp\b|ntlm|last\.?fm|subsonic|http_?digest|digest_?auth|gravatar|cram-?md5|sec-websocket|258EAFA5|cache_?key|etag|checksum|finger_?print|dedup")
+    # 해시한 값을 호출 횟수를 세거나 캐시를 찾는 열쇠로만 쓰는 함수
+    counting_key = re.compile(r"(?i)rate_?limit|throttl|token_?bucket|cache_?key")
     skip_line = re.compile(r"usedforsecurity\s*=\s*False")
     # 따옴표 안의 소스 파일 경로(예: "lessons/challenge7/MD5.java")는 해시 사용이 아니라 파일 이름이다
     path_literal = re.compile(
         r"""(["'])(?!crypto/(?:md5|sha1)\1)[\w./-]*/(?:md5|sha1)\1|(["'])[^"'\n]*/[^"'\n/]*\.(?:java|kt|scala|py|js|jsx|ts|tsx|mjs|cjs|cs|go|php|rb|rs|swift|c|cc|cpp|h|hpp|m)\2"""
     )
 
+    # 메일 서버가 정한 인증 방식의 이름이다
+    protocol_name = re.compile(r"(?i)\bcram-md5\b")
+
+    # 고를 수 있는 알고리즘의 이름을 정하는 상수나 선택 항목(ENCRYPTION_DES = "des-cbc", Choice(AUTH_MD5, "MD5")). 여기서 암호화하지는 않는다
+    names_choice = re.compile(r"^\s*(?:[A-Z][A-Z0-9_]*\s*=\s*[\"'][\w\-]+[\"']|\w*[Cc]hoice\(\s*[A-Z][A-Z0-9_]*\s*,|\(\s*[\"'][\w\-]+[\"']\s*,\s*_?\(?\s*[\"'][^\"']*[\"']\)?\s*\)\s*,)")
+    # 낱말이 네 개 넘게 이어진 따옴표 글(로그나 안내 문장)
+    sentence = re.compile(r"\"(?:[^\s\"\\]++[ \t]++){4,}+[^\"\n]*+\"|'(?:[^\s'\\]++[ \t]++){4,}+[^'\n]*+'")
+
+    def _quoted_cipher(self, line: str) -> bool:
+        """따옴표 안의 암호 이름. 소문자 "des"는 프랑스어 관사이기도 하므로 암호를 다루는 줄에서만 본다"""
+        m = self.quoted_cipher_re.search(line)
+        return m is not None and (m.group(0).upper() == m.group(0) or re.search(r"(?i)crypt|cipher|algorithm|getInstance|\bmode\b", line) is not None)
+
     def _protects(self, src: SourceFile, line_number: int, line: str) -> bool:
         """이 해시가 비밀번호·서명·토큰을 지키는 데 쓰이는가. 줄과 함수 이름에 단서가 없으면 함수 본문에서 찾는다"""
         fn = max((f for f in iter_functions(src) if f.start_line <= line_number <= f.end_line), key=lambda f: f.start_line, default=None)
         near = f"{line} {fn.name if fn is not None else ''}"
         if self.fixed_or_identifier.search(f"{near} {src.path.name}"):
+            return False
+        if fn is not None and self.counting_key.search(src.text_of(fn.node)):
             return False
         if self.security_context.search(near):
             return True
@@ -450,16 +591,22 @@ class InsecureCryptoRule(BaseRule):
             # getProperty(키, 기본값)의 기본값은 쓰이는 알고리즘이 아니다. 실제 값은 getInstance 인자를 설정 파일로 풀어 check_project가 판정한다
             lines = self._blank_nodes(lines, property_defaults(src))
         for idx, _ in src.code_lines_with(*self.algorithm_words):
-            line = lines[idx - 1]
+            line = self.protocol_name.sub("", lines[idx - 1])
             if self.skip_line.search(line):
                 continue
             bare = bare_lines[idx - 1] if idx - 1 < len(bare_lines) else line
-            if self.cipher_re.search(bare) or self.quoted_cipher_re.search(line):
+            if (self.cipher_re.search(bare) or self.quoted_cipher_re.search(line)) and re.search(r"(?i)ntlm", src.path.as_posix()):
+                found.append(self.at_line(src, idx, "NTLM 규격이 정한 DES입니다. 알고리즘만 바꿀 수는 없으므로, 이 인증 방식을 꼭 써야 하는지 확인하십시오.", severity=Severity.MEDIUM, confidence=Confidence.REVIEW))
+            elif (self.cipher_re.search(bare) or self._quoted_cipher(line)) and (src.kind == "doc" or self.names_choice.match(line)):
+                message = "취약한 암호(DES/RC2/RC4/RC5/RC6)의 이름이 적혀 있습니다. 이 암호를 고를 수 있게 두어야 하는지 확인하십시오."
+                found.append(self.at_line(src, idx, message, severity=Severity.MEDIUM, confidence=Confidence.REVIEW))
+            elif self.cipher_re.search(bare) or self._quoted_cipher(line):
                 found.append(self.at_line(src, idx, "가이드가 취약 알고리즘으로 명시한 대칭키 암호(DES/RC2/RC4/RC5/RC6)가 사용됩니다. AES 등으로 교체하십시오."))
             elif self.ecb_re.search(line):
                 found.append(self.at_line(src, idx, "ECB 운용 모드는 같은 평문이 같은 암호문이 되어 패턴이 노출됩니다 (CWE-327). GCM 또는 CBC+인증으로 교체하십시오."))
             elif self.hash_re.search(self.path_literal.sub("", line)):
-                if self._protects(src, idx, line):
+                in_use = not self.names_choice.match(line) and self.hash_re.search(self.sentence.sub("", line)) is not None
+                if src.kind != "doc" and in_use and not TRANSLATION_PATH_RE.search(src.path.as_posix()) and self._protects(src, idx, line):
                     found.append(self.at_line(src, idx, "가이드가 취약 알고리즘으로 명시한 해시(MD4/MD5/SHA-1)가 보안 용도로 보이는 곳에 쓰입니다. SHA-256 이상으로 교체하십시오."))
                 else:
                     found.append(
@@ -557,7 +704,7 @@ class KeyLengthRule(BaseRule):
 
 
 class WeakRandomRule(BaseRule):
-    version = 2
+    version = 3
     rule_id = "IL-104"
     name = "보안 용도의 예측 가능한 난수 사용 탐지"
     iron_law = IronLaw.LAW_1
@@ -578,6 +725,9 @@ class WeakRandomRule(BaseRule):
         r"(?i)token|secret|passw|pwd|otp|nonce|\bsalt|session|csrf|api_?key|apikey|auth|verif\w*|reset\w*|\bpin\b|captcha|invite|activation|credential|signature|iv\b|temp_?pass|sid\b"
     )
 
+    # 만드는 값의 이름으로 볼 수 있는 낱말. session·reset·auth 같은 낱말은 기능의 이름이기도 해서, 함수 이름에 있을 때는 이것만 근거로 삼는다
+    made_value_re = re.compile(r"(?i)token|secret|passw|pwd|otp|nonce|salt|csrf|api_?key|\bpin\b|pin_?code|captcha|credential|signature|session_?id|(?:auth|verif\w*|reset|invite|activation)_?(?:code|key)")
+
     def check(self, src: SourceFile) -> list[Violation]:
         found = []
         if src.lang is Lang.GO and "math/rand" not in src.text:
@@ -588,9 +738,45 @@ class WeakRandomRule(BaseRule):
                 continue
             if src.lang is Lang.JAVA and call.callee == "newRandom" and "SecureRandom" in src.text_of(call.node):
                 continue
-            if self._security_context(src, call):
+            if not self._security_context(src, call):
+                continue
+            if self._makes_secret(src, call):
                 found.append(self.at_node(src, call.node, f"{call.callee}는 예측 가능한 난수입니다. 토큰·인증번호·키 생성에는 암호학적 난수를 쓰십시오."))
+            else:
+                message = f"인증이나 세션을 다루는 코드에서 예측 가능한 난수({call.callee})를 씁니다. 이 값을 맞히면 안 되는 자리인지 확인하고, 그렇다면 암호학적 난수로 바꾸십시오."
+                found.append(self.at_node(src, call.node, message, severity=Severity.MEDIUM, confidence=Confidence.REVIEW))
         return found
+
+    def _makes_secret(self, src: SourceFile, call: Call) -> bool:
+        """난수가 들어가는 이름(변수·속성·인자)이나 감싼 함수의 이름이 비밀 값을 가리키는가"""
+        node = call.node
+        while node.parent is not None and node.type not in FUNCTION_TYPES.get(src.lang, set()):
+            parent = node.parent
+            named = self._target(parent)
+            if named is not None and named.end_byte <= node.start_byte:
+                if self.context_re.search(src.text_of(named)):
+                    return True
+                break
+            if parent.type.endswith(("_statement", "_declaration", "_definition", "_item")):
+                return parent.type != "if_statement" and self.context_re.search(src.text_of(parent)[:400]) is not None or self._named_generator(src, call)
+            node = parent
+        return self._named_generator(src, call)
+
+    @staticmethod
+    def _target(node: Node) -> Node | None:
+        """대입·선언·속성·이름 붙은 인자에서 값을 받는 쪽"""
+        if "assignment" in node.type or node.type == "short_var_declaration":
+            return node.child_by_field_name("left")
+        if "pair" in node.type:
+            return node.child_by_field_name("key")
+        if "declarator" in node.type or node.type in ("keyword_argument", "var_spec", "property_declaration"):
+            return node.child_by_field_name("name") or node.child_by_field_name("declarator")
+        return None
+
+    def _named_generator(self, src: SourceFile, call: Call) -> bool:
+        fn = enclosing_function(call.node, src.lang)
+        name = fn.child_by_field_name("name") if fn is not None else None
+        return name is not None and self.made_value_re.search(src.text_of(name)) is not None
 
     def _security_context(self, src: SourceFile, call: Call) -> bool:
         node = call.node
@@ -625,6 +811,7 @@ class JwtVerificationRule(LineRegexRule):
 
 
 class TlsVerificationRule(LineRegexRule):
+    version = 2
     rule_id = "IL-106"
     name = "인증서(TLS) 유효성 검증 비활성화 탐지"
     iron_law = IronLaw.LAW_1
@@ -642,6 +829,29 @@ class TlsVerificationRule(LineRegexRule):
         (re.compile(r"danger_accept_invalid_(certs|hostnames)\(\s*true\s*\)"), "잘못된 인증서를 허용합니다.", Severity.HIGH),
         (re.compile(r"\bcurl\b[^|\n]*\s(-k|--insecure)\b|--no-check-certificate|sslVerify\s+false|http\.sslVerify\s*=\s*false"), "명령줄에서 인증서 검증을 끕니다.", Severity.MEDIUM),
     ]
+    # 이용자가 검증을 끄는 설정을 골랐는지 묻는 조건
+    opted_in = re.compile(r"(?i)\bif\b.*(?:insecure|unsafe_?(?:tls|ssl)|(?:ignore|skip|disable)_?(?:tls|ssl|cert|verif)|self_?signed)")
+
+    # 환경 변수로 검증을 껐는지 보는 조건(process.env.REJECT_UNAUTHORIZED === 'false')
+    turned_off = re.compile(r"(?i)(?:reject_?unauthorized|verify)\w*\s*===?\s*['\"]?false")
+
+    def check(self, src: SourceFile) -> list[Violation]:
+        return [self._optional(src, v) for v in super().check(src)]
+
+    def _optional(self, src: SourceFile, found: Violation) -> Violation:
+        """이용자가 켠 설정에서만 검증을 끄는 코드면 확인할 대상으로 낮춘다"""
+        lines = src.code_lines
+        indent = len(lines[found.line_number - 1]) - len(lines[found.line_number - 1].lstrip())
+        in_condition = False  # 여러 줄에 걸친 조건의 끝(`) {`)을 지났는가
+        for line in reversed(lines[max(0, found.line_number - 16) : found.line_number - 1]):
+            depth = len(line) - len(line.lstrip())
+            encloses = line.strip() != "" and depth < indent
+            if encloses:
+                indent, in_condition = depth, line.lstrip().startswith(")")
+            if encloses and self.opted_in.search(line) or (encloses or in_condition) and self.turned_off.search(line):
+                message = f"{found.message} 이용자가 이 설정을 켰을 때만 그렇게 됩니다. 기본값이 꺼짐인지, 위험을 화면에서 알리는지 확인하십시오."
+                return self.at_line(src, found.line_number, message, severity=Severity.MEDIUM, confidence=Confidence.REVIEW)
+        return found
 
 
 class UnsaltedPasswordHashRule(BaseRule):

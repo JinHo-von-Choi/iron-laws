@@ -92,6 +92,9 @@ class BatchSourceState:
     empty_rules: set[tuple[str, int]] = field(default_factory=set)
 
 
+TEST_ONLY_RE = re.compile(rb"#\[cfg\(\s*(?:test|all\(\s*test\b[^\]]*)\s*\)\s*\]")
+
+
 @dataclass(eq=False)
 class SourceFile:
     path: Path
@@ -162,6 +165,25 @@ class SourceFile:
         found, starts = self.memo(f"nodes_of:{types}", build)
         low, high, end = bisect_left(starts, scope.start_byte), bisect_right(starts, scope.end_byte), scope.end_byte
         return [n for n in found[low:high] if n.end_byte <= end]
+
+    @cached_property
+    def test_module_lines(self) -> list[tuple[int, int]]:
+        """Rust 소스 파일 안에서 `#[cfg(test)]`를 붙여 시험할 때만 컴파일하는 부분(대개 `mod tests { … }`)의 첫 줄과 끝 줄"""
+        if self.lang is not Lang.RUST or "cfg(" not in self.text:
+            return []
+        found = []
+        for mark in self.nodes_of("attribute_item"):
+            if TEST_ONLY_RE.match(mark.text or b"") is None:
+                continue
+            item = mark.next_named_sibling
+            while item is not None and item.type in ("attribute_item", "line_comment", "block_comment"):
+                item = item.next_named_sibling
+            if item is not None:
+                found.append((mark.start_point[0] + 1, item.end_point[0] + 1))
+        return found
+
+    def in_test_module(self, line_number: int) -> bool:
+        return any(first <= line_number <= last for first, last in self.test_module_lines)
 
     def memo(self, key: str, compute):
         store = self.__dict__.setdefault("_memo", {})

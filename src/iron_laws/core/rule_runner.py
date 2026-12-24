@@ -16,7 +16,7 @@ from typing import NamedTuple
 from iron_laws.core.ledger import callers_in
 from iron_laws.core.ledger_values import CallerMap
 from iron_laws.core.masking import mask_secrets
-from iron_laws.core.models import Diagnostic, Violation
+from iron_laws.core.models import Confidence, Diagnostic, Violation
 from iron_laws.core.redaction import limit, redact_text
 from iron_laws.core.rule_cache import CacheConfig, RuleCache
 from iron_laws.core.workers import balanced_chunks, fork_pool, shared
@@ -70,6 +70,13 @@ class _FileTask(NamedTuple):
     index_stats: tuple
 
 
+def _in_test_module(src: SourceFile, found: Violation) -> Violation:
+    """시험 파일을 보지 않는 규칙이 소스 파일 안의 시험 모듈에서 찾은 지적은 확인할 대상으로 낮춘다"""
+    if found.confidence is Confidence.REVIEW or not src.in_test_module(found.line_number):
+        return found
+    return found.model_copy(update={"confidence": Confidence.REVIEW, "message": f"{found.message} 이 파일의 시험 모듈에 있는 코드입니다."})
+
+
 def _safe_error_text(error: Exception) -> str:
     """예외 메시지에는 소스 줄이 섞일 수 있어 비밀 후보(따옴표 값·대입 값·긴 토큰)를 가리고 길이를 제한한다."""
     return limit(mask_secrets(redact_text(f"{type(error).__name__}: {error}")), 200)
@@ -84,7 +91,8 @@ def _check_file(src: SourceFile, rules: list[BaseRule], cache: RuleCache | None 
         if not rule.checks_file(src):
             continue
         try:
-            violations.extend(cache.check(src, rule) if cache is not None else rule.check(src))
+            found = cache.check(src, rule) if cache is not None else rule.check(src)
+            violations.extend(found if rule.include_tests or rule.grades_test_modules else [_in_test_module(src, v) for v in found])
         except Exception as e:  # 규칙 오류가 점검 전체를 막지 않게 하되, 점검이 불완전했음을 보고서에 남긴다
             diagnostics.append(
                 Diagnostic(

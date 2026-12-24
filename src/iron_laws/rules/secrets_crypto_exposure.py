@@ -8,6 +8,7 @@
 import re
 
 from iron_laws.core.models import Confidence, IronLaw, RuleLayer, Severity, Violation
+from iron_laws.core.paths import is_dev_path
 from iron_laws.core.textlines import split_lines
 from iron_laws.engine.ast_tools import (
     is_literal,
@@ -18,7 +19,14 @@ from iron_laws.engine.languages import JS_FAMILY, Lang
 from iron_laws.engine.project import ProjectContext
 from iron_laws.engine.source import SourceFile
 from iron_laws.rules.base import BaseRule
-from iron_laws.rules.secrets_crypto import SECRET_NAME, LineRegexRule, _is_placeholder, signature_in
+from iron_laws.rules.secrets_crypto import (
+    ENV_TEMPLATE_RE,
+    PEM_BODY_RE,
+    SECRET_NAME,
+    LineRegexRule,
+    _is_placeholder,
+    signature_in,
+)
 from iron_laws.rules.sinks import CS, GO, JAVA, JS, PHP, PY, Sink
 from iron_laws.standards import mois_ref
 
@@ -119,11 +127,17 @@ class CommentSensitiveInfoRule(BaseRule):
                     entries.append((idx, m.group(1)))
         for line_no, text in entries:
             sig = signature_in(text)
+            if sig and "개인키" in sig[0] and not PEM_BODY_RE.search("\n".join(src.lines[line_no - 1 : line_no + 3])):
+                continue  # 키 형식을 설명하는 머리글이다. 키 본문은 없다
+            if sig and "접속 문자열" in sig[0] and (src.is_test or ENV_TEMPLATE_RE.search(src.path.name) or is_dev_path(src.path, src.lang is not None)):
+                message = f"주석에 {sig[0]}이(가) 있습니다. 예시로 적은 값이면 문제가 없습니다. 실제로 접속되는 값이 아닌지 확인하십시오."
+                found.append(self.at_line(src, line_no, message, severity=Severity.MEDIUM, confidence=Confidence.REVIEW))
+                continue
             if sig:
                 found.append(self.at_line(src, line_no, f"주석에 {sig[0]}이(가) 남아 있습니다.", severity=Severity.HIGH))
                 continue
             m = self.secret_re.search(text)
-            value = m.group("v").rstrip(",;|)}]") if m else ""
+            value = m.group("v").rstrip(",;|)}]`") if m else ""
             # 낱말만 있으면 형식 이름이고(`password: string`), 괄호나 점으로 이어지면 값을 만드는 코드다(`password: hash(pw)`, `apiKey: process.env.KEY`)
             if value and not _is_placeholder(value) and not re.fullmatch(r"[A-Za-z_]+(?:\.[A-Za-z_]+)*(?:\(.*)?", value):
                 found.append(self.at_line(src, line_no, "주석에 비밀번호/키로 보이는 값이 남아 있습니다."))
@@ -199,7 +213,7 @@ class PermissionRule(LineRegexRule):
         (re.compile(r"mkdir\s+-m\s+0?777|install\s+-m\s+0?777"), "디렉터리를 777 권한으로 만듭니다.", Severity.HIGH),
     ]
     # 설정 파일과 셸에서는 따옴표 없이 쓴다. 코드에서 따옴표 없는 allUsers는 모든 회원을 담은 변수 이름이다
-    bare_all_users = re.compile(r"\ballUsers\b|\bAllUsers\b")
+    bare_all_users = re.compile(r"\b[aA]llUsers\b(?!['\"]?\s*:(?:\s|$))")  # `allUsers:`는 항목의 이름이다
 
     # 따옴표로 감싼 allUsers가 접근 권한 설정에 쓰였음을 알려 주는 낱말
     access_context = re.compile(r"(?i)member|entity|role|\bacl|grant|\biam|policy|binding|bucket|storage")
@@ -212,7 +226,7 @@ class PermissionRule(LineRegexRule):
             if src.kind == "actions":
                 v.severity, v.confidence = Severity.MEDIUM, Confidence.REVIEW  # CI 실행기는 작업이 끝나면 지워진다
             found.append(v)
-        if src.lang is None:
+        if src.lang is None and src.kind != "sql":  # SQL의 AllUsers는 표나 질의의 이름이다
             taken = {v.line_number for v in found}
             found += [
                 self.at_line(src, idx, PUBLIC_OBJECT, severity=Severity.HIGH, confidence=self.confidence)

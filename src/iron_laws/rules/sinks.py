@@ -107,7 +107,7 @@ def typed_names(src: SourceFile, type_pattern: str, at: Node) -> set[str]:
 
 
 FUNCTION_LIKE = {"arrow_function", "function_expression", "function", "lambda", "lambda_expression", "closure_expression", "func_literal"}
-BROWSER_HINT = re.compile(r"\b(document|window|localStorage|sessionStorage|navigator)\.|\bcredentials\s*:\s*['\"](?:include|same-origin)['\"]|^\s*['\"]use client['\"]", re.MULTILINE)
+BROWSER_HINT = re.compile(r"\b(document|window|localStorage|sessionStorage|navigator)\.|\bcredentials\s*:\s*['\"](?:include|same-origin)['\"]|^[ \t]*+['\"]use client['\"]", re.MULTILINE)
 SERVER_HINT = re.compile(r"process\.env|require\(\s*['\"](http|https|fs|express|child_process|net)|from\s+['\"](express|http|fs|next/server)|createServer")
 
 

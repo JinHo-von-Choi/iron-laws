@@ -137,6 +137,8 @@ def _python_inputs(src: SourceFile, fn: Node) -> RouteInputs:
     if rules and "fastapi" in src.code_text:
         single = {name for rule in rules for name, converter in FASTAPI_VARIABLE.findall(rule) if converter != "path"}
         for param in params:
+            if param.type is None and param.name in ("self", "cls"):
+                continue  # 클래스로 묶은 라우트의 객체 자신이다. 요청에서 오는 값이 아니다
             for field in _declared_input(src, param.type, param.value, 0):
                 path = param.name if field == WHOLE else f"{param.name}.{field}"
                 seeds.add(path)

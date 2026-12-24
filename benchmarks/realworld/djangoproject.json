@@ -1,0 +1,848 @@
+{
+ "tool_version": "1.15.2",
+ "commit": "e8ed6436d2d9bbaeaded23725e6cecbdee2ff9e1",
+ "rule_versions": {
+  "IL-101": 2,
+  "IL-108": 2,
+  "IL-102": 4,
+  "IL-103": 1,
+  "IL-104": 3,
+  "IL-105": 1,
+  "IL-106": 2,
+  "IL-107": 2,
+  "IL-109": 1,
+  "IL-110": 1,
+  "IL-111": 2,
+  "IL-112": 2,
+  "IL-113": 1,
+  "IL-114": 2,
+  "AI-123": 2,
+  "IL-531": 2,
+  "IL-512": 4,
+  "IL-526": 4,
+  "IL-533": 3,
+  "IL-508": 5,
+  "IL-509": 2,
+  "IL-510": 1,
+  "IL-527": 4,
+  "IL-501": 6,
+  "IL-503": 4,
+  "IL-504": 5,
+  "IL-502": 8,
+  "IL-513": 3,
+  "IL-536": 2,
+  "IL-505": 5,
+  "IL-506": 4,
+  "IL-507": 4,
+  "IL-511": 4,
+  "IL-534": 1,
+  "IL-535": 2,
+  "IL-515": 4,
+  "IL-516": 2,
+  "IL-517": 1,
+  "IL-518": 2,
+  "IL-519": 1,
+  "IL-520": 2,
+  "IL-521": 1,
+  "IL-522": 1,
+  "IL-523": 1,
+  "IL-524": 1,
+  "IL-514": 3,
+  "IL-528": 1,
+  "IL-529": 1,
+  "AI-109": 1,
+  "AI-112": 4,
+  "AI-113": 3,
+  "AI-108": 1,
+  "IL-525": 3,
+  "AI-115": 2,
+  "AI-127": 1,
+  "AI-101": 4,
+  "AI-102": 2,
+  "AI-103": 2,
+  "AI-105": 1,
+  "AI-106": 2,
+  "AI-110": 2,
+  "AI-104": 2,
+  "AI-114": 1,
+  "AI-130": 1,
+  "AI-131": 1,
+  "AI-132": 1,
+  "AI-126": 1,
+  "AI-111": 1,
+  "AI-124": 3,
+  "AI-125": 2,
+  "AI-129": 1,
+  "AIA-101": 1,
+  "AIA-102": 3,
+  "AIA-111": 1,
+  "AIA-106": 1,
+  "AIA-110": 1,
+  "AIA-103": 2,
+  "AIA-104": 3,
+  "AIA-105": 2,
+  "AIA-107": 1,
+  "AIA-108": 2,
+  "AIA-109": 1,
+  "AIA-112": 1,
+  "IL-530": 2,
+  "AI-118": 1,
+  "AI-119": 1,
+  "AI-120": 1,
+  "AI-122": 1,
+  "IL-532": 3,
+  "AI-128": 2,
+  "AI-121": 3
+ },
+ "findings": [
+  [
+   "AI-101",
+   "accounts/tests.py",
+   16,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "AI-101",
+   "aggregator/tests.py",
+   59,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "AI-101",
+   "blog/feeds.py",
+   9,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "AI-101",
+   "blog/tests.py",
+   812,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "AI-101",
+   "checklists/models.py",
+   699,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "AI-101",
+   "checklists/models.py",
+   892,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "AI-101",
+   "contact/forms.py",
+   71,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "AI-101",
+   "contact/tests.py",
+   19,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "AI-101",
+   "djangoproject/settings/common.py",
+   281,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "AI-101",
+   "djangoproject/settings/common.py",
+   368,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "AI-101",
+   "djangoproject/settings/prod.py",
+   23,
+   "LOW",
+   "REVIEW"
+  ],
+  [
+   "AI-101",
+   "djangoproject/settings/prod.py",
+   28,
+   "LOW",
+   "REVIEW"
+  ],
+  [
+   "AI-101",
+   "djangoproject/urls/www.py",
+   196,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "AI-101",
+   "docs/urls.py",
+   14,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "AI-101",
+   "foundation/feeds.py",
+   12,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "AI-101",
+   "foundation/tests.py",
+   44,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "AI-101",
+   "fundraising/sponsor_programs.py",
+   44,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "AI-101",
+   "fundraising/sponsor_programs.py",
+   51,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "AI-101",
+   "releases/tests.py",
+   424,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "AI-101",
+   "releases/tests.py",
+   658,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "AI-106",
+   "djangoproject/settings/dev.py",
+   26,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "AI-106",
+   "djangoproject/settings/dev.py",
+   37,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "AI-110",
+   "Dockerfile",
+   2,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "AI-111",
+   "pyproject.toml",
+   45,
+   "HIGH",
+   "REVIEW"
+  ],
+  [
+   "AI-113",
+   "accounts/views.py",
+   17,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "AI-113",
+   "checklists/views.py",
+   51,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "AI-113",
+   "checklists/views.py",
+   58,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "AI-113",
+   "checklists/views.py",
+   77,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "AI-113",
+   "fundraising/views.py",
+   207,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "AI-113",
+   "fundraising/views.py",
+   254,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "AI-113",
+   "fundraising/views.py",
+   255,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "AI-113",
+   "fundraising/views.py",
+   271,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "AI-113",
+   "fundraising/views.py",
+   273,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-101",
+   ".github/workflows/django-main.yml",
+   29,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-101",
+   ".github/workflows/django-main.yml",
+   57,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-101",
+   ".github/workflows/django-main.yml",
+   58,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-101",
+   ".github/workflows/django-main.yml",
+   59,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-101",
+   ".github/workflows/django-main.yml",
+   60,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-101",
+   ".github/workflows/django-main.yml",
+   61,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-101",
+   ".github/workflows/django-main.yml",
+   62,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-101",
+   ".github/workflows/django-main.yml",
+   65,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-101",
+   ".github/workflows/tests.yml",
+   21,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-101",
+   ".github/workflows/tests.yml",
+   47,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-101",
+   ".github/workflows/tests.yml",
+   48,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-101",
+   ".github/workflows/tests.yml",
+   49,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-101",
+   ".github/workflows/tests.yml",
+   50,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-101",
+   ".github/workflows/tests.yml",
+   51,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-101",
+   ".github/workflows/tests.yml",
+   52,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-101",
+   ".github/workflows/tests.yml",
+   55,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-101",
+   "aggregator/tests.py",
+   161,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-101",
+   "aggregator/tests.py",
+   173,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-101",
+   "djangoproject/settings/common.py",
+   249,
+   "CRITICAL",
+   "CONFIRMED"
+  ],
+  [
+   "IL-101",
+   "djangoproject/settings/common.py",
+   306,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-102",
+   "accounts/tests.py",
+   172,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-102",
+   "accounts/views.py",
+   23,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-102",
+   "accounts/views.py",
+   76,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-109",
+   "aggregator/tests.py",
+   186,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-109",
+   "aggregator/tests.py",
+   187,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-109",
+   "contact/forms.py",
+   71,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-502",
+   "docs/views.py",
+   57,
+   "HIGH",
+   "CONFIRMED"
+  ],
+  [
+   "IL-504",
+   "docs/management/commands/update_docs.py",
+   170,
+   "HIGH",
+   "REVIEW"
+  ],
+  [
+   "IL-505",
+   "checklists/templates/checklists/checklist_detail.html",
+   15,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-505",
+   "djangoproject/templates/aggregator/local-django-community.html",
+   36,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-505",
+   "djangoproject/templates/blog/entry_detail.html",
+   15,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-505",
+   "djangoproject/templates/blog/entry_detail.html",
+   22,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-505",
+   "djangoproject/templates/blog/news_summary.html",
+   5,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-505",
+   "djangoproject/templates/blog/news_summary.html",
+   8,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-505",
+   "djangoproject/templates/blog/news_summary.html",
+   20,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-505",
+   "djangoproject/templates/feeds/community_description.html",
+   1,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-505",
+   "djangoproject/templates/foundation/banner.html",
+   6,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-505",
+   "djangoproject/templates/foundation/meeting_detail.html",
+   45,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-505",
+   "djangoproject/templates/foundation/meeting_detail.html",
+   84,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-505",
+   "djangoproject/templates/foundation/meeting_detail.html",
+   94,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-505",
+   "djangoproject/templates/members/corporatemember_form.html",
+   24,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-505",
+   "djangoproject/templates/members/team_list.html",
+   38,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-505",
+   "djangoproject/templates/registration/password_reset_email.html",
+   2,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-505",
+   "docs/templates/docs/doc.html",
+   4,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-505",
+   "docs/templates/docs/doc.html",
+   118,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-505",
+   "docs/templates/docs/doc.html",
+   126,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-505",
+   "docs/templates/docs/doc.html",
+   129,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-505",
+   "docs/templates/docs/doc.html",
+   145,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-505",
+   "docs/templates/docs/doc.html",
+   155,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-505",
+   "docs/templates/docs/doc.html",
+   158,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-505",
+   "docs/templates/docs/doc.html",
+   176,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-505",
+   "docs/templates/docs/doc.html",
+   178,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-505",
+   "docs/templates/docs/search_results.html",
+   46,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-505",
+   "docs/templates/docs/search_results.html",
+   56,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-507",
+   "docs/views.py",
+   29,
+   "LOW",
+   "REVIEW"
+  ],
+  [
+   "IL-507",
+   "docs/views.py",
+   115,
+   "MEDIUM",
+   "CONFIRMED"
+  ],
+  [
+   "IL-507",
+   "docs/views.py",
+   132,
+   "MEDIUM",
+   "CONFIRMED"
+  ],
+  [
+   "IL-507",
+   "docs/views.py",
+   172,
+   "MEDIUM",
+   "CONFIRMED"
+  ],
+  [
+   "IL-510",
+   "fundraising/views.py",
+   288,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-516",
+   "scripts/sync_stripe_products.py",
+   152,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-519",
+   "aggregator/migrations/0002_add_feed_approver_auth_group.py",
+   14,
+   "LOW",
+   "REVIEW"
+  ],
+  [
+   "IL-519",
+   "aggregator/models.py",
+   78,
+   "LOW",
+   "REVIEW"
+  ],
+  [
+   "IL-519",
+   "dashboard/tests.py",
+   48,
+   "LOW",
+   "REVIEW"
+  ],
+  [
+   "IL-519",
+   "dashboard/tests.py",
+   65,
+   "LOW",
+   "REVIEW"
+  ],
+  [
+   "IL-519",
+   "docs/management/commands/update_docs.py",
+   58,
+   "LOW",
+   "REVIEW"
+  ],
+  [
+   "IL-520",
+   "djangoproject/settings/dev.py",
+   12,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-525",
+   "accounts/urls.py",
+   23,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-525",
+   "dashboard/tests.py",
+   211,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-525",
+   "dashboard/tests.py",
+   233,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-525",
+   "docs/urls.py",
+   11,
+   "LOW",
+   "REVIEW"
+  ],
+  [
+   "IL-525",
+   "fundraising/urls.py",
+   10,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-525",
+   "fundraising/urls.py",
+   11,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-525",
+   "fundraising/urls.py",
+   15,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-525",
+   "members/urls.py",
+   31,
+   "MEDIUM",
+   "REVIEW"
+  ]
+ ]
+}

@@ -30,6 +30,7 @@ from iron_laws.engine.taint import Ctx, is_tainted
 from iron_laws.rules.ai_code_common import AiRule
 from iron_laws.rules.process_launch import definitions_at, launches
 from iron_laws.rules.secrets_crypto import names_secret
+from iron_laws.rules.sinks import looks_like_browser_script
 from iron_laws.rules.url_shape import host_decided
 
 RUNTIME_LANGS = frozenset({Lang.PYTHON, Lang.JAVA, Lang.GO, *JS_FAMILY})
@@ -48,7 +49,7 @@ JAVA_INFLATE = re.compile(r"\bnew\s+(?:GZIPInputStream|ZipInputStream|InflaterIn
 GO_INFLATE = re.compile(r"\b(?:gzip|zlib|flate|bzip2)\.NewReader\(")
 PY_REQUEST = re.compile(r"^(?:(?:requests|httpx)\.(?:get|post|put|request)|(?:urllib\.request\.)?urlopen)$")
 JS_REQUEST = re.compile(r"^(?:fetch|axios(?:\.(?:get|post|request))?|got(?:\.\w+)?)$")
-READS_WHOLE_RESPONSE = re.compile(r"\.(?:text|json|arrayBuffer|blob|buffer)\(\s*\)|\.data\b")
+READS_WHOLE = r"\s*\)*\s*\.(?:(?:text|json|arrayBuffer|blob|buffer)\(\s*\)|data\b)"
 CHOSEN_SERVER = "요청으로 받은 주소의 응답을 크기를 보지 않고 메모리에 읽습니다. 그 서버가 끝없이 긴 응답을 보낼 수 있습니다."
 PROXY_NOTE = "앞단 서버나 설정에서 크기를 제한하는지 확인하십시오."
 
@@ -117,6 +118,21 @@ class UnboundedReadRule(AiRule):
         address = next((a for a in call.args if a.type not in ("keyword_argument", "object")), None)
         return address is not None and is_tainted(src, address, ctx=Ctx.URL) and not host_decided(src, address)
 
+    def _reads_response(self, src: SourceFile, call: Call) -> bool:
+        """이 호출이 돌려준 응답을 통째로 읽는가. 응답을 스트림으로 넘기면 메모리에 쌓이지 않는다"""
+        node = call.node
+        while node.parent is not None and node.parent.type in ("await_expression", "parenthesized_expression"):
+            node = node.parent
+        owner = node.parent
+        target = owner.child_by_field_name("name") or owner.child_by_field_name("left") if owner is not None and owner.type in ("variable_declarator", "assignment_expression") else None
+        if target is None:  # (await fetch(u)).text(), fetch(u).then(r => r.text())
+            while node.parent is not None and node.parent.type in ("member_expression", "call_expression"):
+                node = node.parent
+            return re.search(READS_WHOLE, src.code_of(node)) is not None
+        if target.type == "object_pattern":  # const { data } = await axios.get(u)
+            return re.search(r"\bdata\b", src.code_of(target)) is not None
+        return re.search(rf"\b{re.escape(src.text_of(target))}{READS_WHOLE}", self._function_text(src, call.node)) is not None
+
     def _python(self, src: SourceFile, call: Call) -> tuple[str, bool] | None:
         if PY_REQUEST.match(call.callee) and self._chosen_server(src, call):
             return None if re.search(r"\bstream\s*=\s*True", src.code_of(call.node)) else (CHOSEN_SERVER, False)
@@ -170,9 +186,8 @@ class UnboundedReadRule(AiRule):
             if is_tainted(src, call.args[0]) or self._comes_from(src, call.args[0], RECEIVED_DATA):
                 return f"받은 압축 데이터를 {call.callee}로 한 번에 풉니다. 풀린 크기에 상한이 없습니다.", False
             return None
-        if JS_REQUEST.match(call.callee) and self._chosen_server(src, call):
-            read = READS_WHOLE_RESPONSE.search(self._function_text(src, call.node)) is not None and "maxContentLength" not in src.code_of(call.node)
-            return (CHOSEN_SERVER, False) if read else None
+        if JS_REQUEST.match(call.callee) and not looks_like_browser_script(src) and self._chosen_server(src, call):
+            return (CHOSEN_SERVER, False) if self._reads_response(src, call) and "maxContentLength" not in src.code_of(call.node) else None
         owner, _, method = call.callee.rpartition(".")
         if owner not in ("req", "request"):
             return None
@@ -297,7 +312,7 @@ class SecretInArgumentsRule(AiRule):
 KEY_NAME = re.compile(r"(?i)(?:key|secret|token|password|passwd)$")
 # 값이 없을 때 빈 문자열이 되는 설정: (이름, 빈 문자열) / 값이 없을 때 None·undefined가 되는 설정
 EMPTY_DEFAULTS = (
-    re.compile(r"(?m)\b(\w+)\s*(?::\s*[\w\[\]| ]+)?\s*[=:]\s*(?:os\.getenv|os\.environ\.get)\(\s*['\"]\w+['\"]\s*,\s*['\"]{2}\s*\)"),
+    re.compile(r"(?m)\b(\w++)[ \t]*+(?::[ \t]*+[\w\[\]| ]++)?[ \t]*+[=:]\s*+(?:os\.getenv|os\.environ\.get)\(\s*['\"]\w+['\"]\s*,\s*['\"]{2}\s*\)"),
     re.compile(r"\b(\w+)\s*(?::\s*\w+)?\s*[=:]\s*process\.env(?:\.\w+|\[['\"]\w+['\"]\])\s*(?:\|\||\?\?)\s*(?:''|\"\"|``)"),
     re.compile(r"\b(\w+)\s*(?::=|=|:)\s*os\.Getenv\(\s*\"\w+\"\s*\)"),
     re.compile(r"@Value\(\s*\"\$\{[\w.\-]+:\}\"\s*\)\s*(?:private\s+|protected\s+|public\s+|final\s+)*String\s+(\w+)"),
@@ -305,7 +320,7 @@ EMPTY_DEFAULTS = (
 # pydantic 설정: 기본값이 빈 문자열이거나, 기본값이 없어도 환경 변수를 비워 두면 빈 문자열이 되는 항목
 SETTINGS_FIELD = re.compile(r"(?m)^[ \t]+(\w+)\s*:\s*(?:str|SecretStr)[ \t]*(?:$|=\s*(?:(?:Field\(\s*(?:default\s*=\s*)?|SecretStr\(\s*)?['\"]{2}|Field\(\s*(?:\.\.\.|\)|alias|env)))")
 MISSING_DEFAULTS = (
-    re.compile(r"(?m)^[ \t]*(\w+)\s*(?::\s*[\w\[\]| ]+)?\s*=\s*(?:os\.getenv|os\.environ\.get)\(\s*['\"]\w+['\"]\s*\)"),
+    re.compile(r"(?m)^[ \t]*+(\w++)[ \t]*+(?::[ \t]*+[\w\[\]| ]++)?[ \t]*+=\s*+(?:os\.getenv|os\.environ\.get)\(\s*['\"]\w+['\"]\s*\)"),
     re.compile(r"\b(\w+)\s*(?::\s*[\w| ]+)?\s*[=:]\s*process\.env(?:\.\w+|\[['\"]\w+['\"]\])\s*(?=[;,}\n])"),
 )
 INLINE_EMPTY = re.compile(r"^(?:os\.getenv|os\.environ\.get)\(\s*['\"](\w+)['\"]\s*,\s*['\"]{2}\s*\)$|^\(?process\.env\.(\w+)\s*(?:\|\||\?\?)\s*(?:''|\"\")\)?$|^os\.Getenv\(\"(\w+)\"\)$")

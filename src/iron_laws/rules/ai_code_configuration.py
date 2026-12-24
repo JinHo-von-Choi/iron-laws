@@ -8,7 +8,7 @@ from tree_sitter import Node
 
 from iron_laws.core.masking import QUOTED_RE
 from iron_laws.core.models import Confidence, IronLaw, Severity, Violation
-from iron_laws.core.paths import TEST_DIR_NAMES
+from iron_laws.core.paths import TEST_DIR_NAMES, is_dev_path
 from iron_laws.engine.ast_tools import (
     is_literal,
     is_string_node,
@@ -30,7 +30,7 @@ OPENVEX_NAMESPACE = "https://openvex.dev/ns/"
 
 
 class HardcodedConfigRule(AiRule):
-    version = 3
+    version = 4
     rule_id = "AI-101"
     sensitive_snippet = True
     name = "하드코딩된 설정값(URL·IP·경로·포트) 탐지"
@@ -40,7 +40,9 @@ class HardcodedConfigRule(AiRule):
     how_to_fix = "환경별로 달라지는 값(API 주소, DB 호스트, 포트, 파일 경로)은 환경변수나 설정 파일로 빼서 읽으세요. 예: BASE_URL = os.environ['API_BASE_URL'] / process.env.API_BASE_URL"
     url_re = re.compile(r"^(?P<scheme>https?|wss?|jdbc:\w+|mongodb|postgres(?:ql)?|mysql|redis|amqp)://(?P<host>[^/:\s?#@]+)")
     ip_re = re.compile(r"^(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?$")
-    path_re = re.compile(r"^(?:/(?:home|Users)/[\w.\-]+|[A-Za-z]:\\\\?(?:Users|Documents|Projects|dev)\b)")
+    path_re = re.compile(r"^(?:/(?:home|Users)/[\w.\-]+|[A-Za-z]:\\\\?(?:Users|Documents|Projects|dev)\b(?!\\{1,4}[(\[]))")
+    # 화면 주소를 적는 속성(<Route path="/home/popular">)
+    route_attribute_re = re.compile(r"^(?:to|from|path|href|as|route|redirect\w*)$")
     doc_hosts = re.compile(
         r"(?i)(^|\.)(w3\.org|schemastore\.org|github\.com|githubusercontent\.com|npmjs\.(com|org)|pypi\.org|wikipedia\.org|stackoverflow\.com|mozilla\.org|"
         r"apache\.org|json-schema\.org|schema\.org|xmlsoap\.org|springframework\.org|example\.(com|org|net)|sun\.com|oracle\.com|microsoft\.com|"
@@ -87,6 +89,10 @@ class HardcodedConfigRule(AiRule):
             depth += 1
         return False
 
+    def _route_attribute(self, src: SourceFile, node: Node) -> bool:
+        holder = node.parent
+        return holder is not None and holder.type == "jsx_attribute" and self.route_attribute_re.match(src.text_of(holder.named_children[0])) is not None
+
     def _classify(self, src: SourceFile, node: Node, value: str) -> Violation | None:
         m = self.url_re.match(value)
         if m:
@@ -114,7 +120,7 @@ class HardcodedConfigRule(AiRule):
                 f"IP 주소 {value}이(가) 코드에 고정되어 있습니다." + (" 내부망 IP는 누출금지 대상정보 제1호(정보시스템 내·외부 IP 현황)에 해당할 수 있습니다." if private else ""),
                 confidence=Confidence.REVIEW,
             )
-        if self.path_re.match(value):
+        if self.path_re.match(value) and not self._route_attribute(src, node):
             return self.at_node(src, node, f"개인 PC의 절대 경로 {value[:60]}이(가) 코드에 고정되어 있습니다.", severity=Severity.HIGH, confidence=Confidence.CONFIRMED)
         return None
 
@@ -145,6 +151,7 @@ class HardcodedConfigRule(AiRule):
 
 
 class SecretDefaultFallbackRule(AiRule):
+    version = 2
     version = 2
     rule_id = "AI-102"
     sensitive_snippet = True
@@ -178,16 +185,21 @@ class SecretDefaultFallbackRule(AiRule):
                 groups = m.groupdict()
                 name = next((groups[k] for k in ("n", "n1", "n2") if groups.get(k)), "")
                 value = next((groups[k] for k in ("v", "v2") if groups.get(k)), "")
-                if not name or not value or not names_secret(name) or "${" in value:
+                if not name or not value or not names_secret(name) or value.strip().startswith("$") or "${" in value or value.strip() in ("{}", "[]") or re.search(r"(?i)rate$", name):
                     continue
                 if re.fullmatch(r"(?i)(your[-_ ].*|<.*>|x{3,}|placeholder|change.?me|todo|none|null|empty|replace.?me)", value.strip()):
                     continue
+                if re.search(r"(?i)(?:^|[_\-])test(?:ing)?$|^test[_\-]", value.strip()) or re.match(r"(?i)(?:test|e2e)_", name) or is_dev_path(src.path, src.lang is not None):
+                    message = f"환경변수 {name}에 개발·시험용으로 보이는 기본값('{value[:20]}')이 있습니다. 운영 설정에서 이 값이 쓰이지 않는지 확인하십시오."
+                    found.append(self.at_line(src, idx, message, severity=Severity.MEDIUM, confidence=Confidence.REVIEW))
+                    break
                 found.append(self.at_line(src, idx, f"환경변수 {name}에 기본값('{value[:20]}')이 있어 설정이 빠져도 공개된 기본 비밀로 조용히 동작합니다."))
                 break
         return found
 
 
 class FrontendSecretRule(LineRegexRule, AiRule):
+    version = 2
     rule_id = "AI-103"
     sensitive_snippet = True
     name = "프론트엔드에 노출되는 비밀 환경변수 탐지"
@@ -196,7 +208,7 @@ class FrontendSecretRule(LineRegexRule, AiRule):
     plain = "NEXT_PUBLIC_, VITE_ 같은 접두사가 붙은 환경변수는 브라우저로 내려가는 파일에 그대로 들어갑니다. 여기에 비밀 키를 넣으면 누구나 개발자 도구에서 볼 수 있습니다."
     how_to_fix = "비밀 키는 서버(API 라우트, 서버 함수)에서만 쓰고 접두사 없는 환경변수로 두세요. 브라우저에서 필요한 호출은 서버를 거쳐 프록시하세요."
     kinds = {"code", "env", "yaml", "json", "compose", "docker", "actions", "shell", "properties"}
-    public_prefix = r"(?:NEXT_PUBLIC|VITE|REACT_APP|EXPO_PUBLIC|NUXT_PUBLIC|GATSBY|VUE_APP|STORYBOOK|PUBLIC)"
+    public_prefix = r"(?:NEXT_PUBLIC|VITE|REACT_APP|EXPO_PUBLIC|NUXT_PUBLIC|GATSBY|VUE_APP|STORYBOOK|PUBLIC)(?!_(?:DISABLE|ENABLE|ALLOW|SHOW|HIDE|HAS|IS)_)"
     patterns = [
         (
             re.compile(rf"\b{public_prefix}_[A-Z0-9_]*(?:SECRET|SERVICE_ROLE|PRIVATE|PASSWORD|OPENAI|ANTHROPIC|STRIPE_SECRET|SENDGRID|TWILIO|AWS_SECRET|DATABASE_URL|DB_PASS|JWT|ADMIN|MONGO|REPLICATE|GROQ|OPENROUTER|GEMINI|CLAUDE)[A-Z0-9_]*\b"),
@@ -318,12 +330,15 @@ class InsecureSettingsRule(LineRegexRule, AiRule):
 
 
 class DevOpsConfigRule(AiRule):
+    version = 2
     rule_id = "AI-110"
     name = "컨테이너·CI 배포 설정의 위험 요소 탐지"
     iron_law = IronLaw.LAW_5
     severity = Severity.MEDIUM
     plain = "AI가 만든 Dockerfile·Compose·CI 설정은 '일단 돌아가게' 만들어서, 컨테이너가 관리자 권한으로 실행되거나 DB 포트가 인터넷에 열리거나 CI에서 비밀이 새는 경우가 많습니다."
     how_to_fix = "컨테이너는 USER로 일반 사용자 권한으로 실행하고, DB 포트는 127.0.0.1로만 열고, 이미지는 버전을 고정하고, CI에서는 외부 입력(PR 제목 등)을 run 스크립트에 직접 넣지 마세요."
+    # GitHub 계정 이름은 영문자, 숫자, 하이픈만 쓸 수 있고, 합칠 브랜치의 이름은 저장소 쪽에서 정한다
+    owner_value_re = re.compile(r"\$\{\{\s*github\.event\.(?:[\w.]+\.login|pull_request\.base\.ref)\s*\}\}")
     db_ports = r"(?:5432|3306|27017|6379|9200|5984|1433|11211|2181|9092)"
 
     def check(self, src: SourceFile) -> list[Violation]:
@@ -368,7 +383,11 @@ class DevOpsConfigRule(AiRule):
         lines = src.code_lines
         if re.search(r"^[ \t]*pull_request_target\b|\bon:\s*\[?[^\n]*pull_request_target", src.code_text, re.MULTILINE) and re.search(r"github\.(event\.pull_request\.head|head_ref)", src.code_text):
             idx = next(i for i, text_line in enumerate(lines, start=1) if "pull_request_target" in text_line)
-            found.append(self.at_line(src, idx, "pull_request_target에서 PR 코드를 체크아웃해 실행하면 외부 기여자가 저장소 비밀을 탈취할 수 있습니다.", severity=Severity.HIGH))
+            message = "pull_request_target에서 PR 코드를 체크아웃해 실행하면 외부 기여자가 저장소 비밀을 탈취할 수 있습니다."
+            if re.search(r"actions/checkout|git\s+(?:fetch|checkout|clone)|gh\s+pr\s+checkout", src.code_text):
+                found.append(self.at_line(src, idx, message, severity=Severity.HIGH))
+            else:
+                found.append(self.at_line(src, idx, f"{message} 이 파일에는 체크아웃이 보이지 않으니, 부르는 액션이 PR 코드를 받는지 확인하십시오.", severity=Severity.MEDIUM, confidence=Confidence.REVIEW))
         run_indent: int | None = None
         for idx, line in enumerate(lines, start=1):
             stripped = line.strip()
@@ -382,9 +401,15 @@ class DevOpsConfigRule(AiRule):
             else:
                 body = line
             in_run = run_indent is not None
-            if in_run and re.search(r"\$\{\{\s*github\.event\.(issue|pull_request|comment|review|head_commit|commits|discussion)[^}]*\.(title|body|message|name|ref|label|email|login)\s*\}\}", body):
+            if in_run and re.search(r"\$\{\{\s*github\.event\.(issue|pull_request|comment|review|head_commit|commits|discussion)[^}]*\.(title|body|message|name|ref|label|email)\s*\}\}", self.owner_value_re.sub("", body)):
                 found.append(self.at_line(src, idx, "run 스크립트에 외부 입력(PR 제목/본문 등)이 직접 삽입되어 명령어 주입이 가능합니다. env로 전달하십시오.", severity=Severity.HIGH))
-            if re.search(r"echo\s++[^\n]*\$\{\{\s*secrets\.", body):
+            elif in_run and self.owner_value_re.search(body):
+                message = "run 스크립트에 저장소나 계정에서 온 값이 직접 들어갑니다. 바깥사람이 명령을 넣을 수 있는 값은 아니지만, env로 전달하는 편이 안전합니다."
+                found.append(self.at_line(src, idx, message, severity=Severity.LOW, confidence=Confidence.REVIEW))
+            if re.search(r"echo\s++[^\n]*\$\{\{\s*secrets\.[^\n]*(?:\|(?!\|)|>)", body):
+                message = "비밀 값을 echo로 다른 명령이나 파일에 넘깁니다. 받는 쪽이 값을 로그에 남기지 않는지 확인하십시오."
+                found.append(self.at_line(src, idx, message, severity=Severity.MEDIUM, confidence=Confidence.REVIEW))
+            elif re.search(r"echo\s++[^\n]*\$\{\{\s*secrets\.", body):
                 found.append(self.at_line(src, idx, "비밀 값을 echo로 출력합니다. 로그에 노출될 수 있습니다.", severity=Severity.HIGH))
             if re.match(r"\s*permissions\s*:\s*write-all\b", line):
                 found.append(self.at_line(src, idx, "워크플로 권한이 write-all입니다. 필요한 권한만 지정하십시오.", severity=Severity.MEDIUM))
@@ -406,6 +431,7 @@ class DevOpsConfigRule(AiRule):
 
 
 class CommittedSecretFilesRule(AiRule):
+    version = 2
     rule_id = "AI-104"
     sensitive_snippet = True
     name = "저장소에 포함된 비밀 파일(.env, 개인키) 탐지"
@@ -429,7 +455,7 @@ class CommittedSecretFilesRule(AiRule):
                 if project.is_gitignored(path):
                     continue
                 src = by_path.get(path)
-                has_secret = src is not None and any(re.search(rf"(?i){SECRET_NAME}\s*=\s*\S{{4,}}", text_line) for text_line in src.code_lines)
+                has_secret = src is not None and not path.endswith(".env.test") and any(re.search(rf"(?i){SECRET_NAME}\s*=\s*\S{{4,}}", text_line) for text_line in src.code_lines)
                 v = Violation(
                     rule_id=self.rule_id,
                     rule_name=self.name,

@@ -1,0 +1,554 @@
+{
+ "tool_version": "1.15.2",
+ "commit": "4f8753e1329a7212d022bff0b07560a569d90976",
+ "rule_versions": {
+  "IL-101": 2,
+  "IL-108": 2,
+  "IL-102": 4,
+  "IL-103": 1,
+  "IL-104": 3,
+  "IL-105": 1,
+  "IL-106": 2,
+  "IL-107": 2,
+  "IL-109": 1,
+  "IL-110": 1,
+  "IL-111": 2,
+  "IL-112": 2,
+  "IL-113": 1,
+  "IL-114": 2,
+  "AI-123": 2,
+  "IL-531": 2,
+  "IL-512": 4,
+  "IL-526": 4,
+  "IL-533": 3,
+  "IL-508": 5,
+  "IL-509": 2,
+  "IL-510": 1,
+  "IL-527": 4,
+  "IL-501": 6,
+  "IL-503": 4,
+  "IL-504": 5,
+  "IL-502": 8,
+  "IL-513": 3,
+  "IL-536": 2,
+  "IL-505": 5,
+  "IL-506": 4,
+  "IL-507": 4,
+  "IL-511": 4,
+  "IL-534": 1,
+  "IL-535": 2,
+  "IL-515": 4,
+  "IL-516": 2,
+  "IL-517": 1,
+  "IL-518": 2,
+  "IL-519": 1,
+  "IL-520": 2,
+  "IL-521": 1,
+  "IL-522": 1,
+  "IL-523": 1,
+  "IL-524": 1,
+  "IL-514": 3,
+  "IL-528": 1,
+  "IL-529": 1,
+  "AI-109": 1,
+  "AI-112": 4,
+  "AI-113": 3,
+  "AI-108": 1,
+  "IL-525": 3,
+  "AI-115": 2,
+  "AI-127": 1,
+  "AI-101": 4,
+  "AI-102": 2,
+  "AI-103": 2,
+  "AI-105": 1,
+  "AI-106": 2,
+  "AI-110": 2,
+  "AI-104": 2,
+  "AI-114": 1,
+  "AI-130": 1,
+  "AI-131": 1,
+  "AI-132": 1,
+  "AI-126": 1,
+  "AI-111": 1,
+  "AI-124": 3,
+  "AI-125": 2,
+  "AI-129": 1,
+  "AIA-101": 1,
+  "AIA-102": 3,
+  "AIA-111": 1,
+  "AIA-106": 1,
+  "AIA-110": 1,
+  "AIA-103": 2,
+  "AIA-104": 3,
+  "AIA-105": 2,
+  "AIA-107": 1,
+  "AIA-108": 2,
+  "AIA-109": 1,
+  "AIA-112": 1,
+  "IL-530": 2,
+  "AI-118": 1,
+  "AI-119": 1,
+  "AI-120": 1,
+  "AI-122": 1,
+  "IL-532": 3,
+  "AI-128": 2,
+  "AI-121": 3
+ },
+ "findings": [
+  [
+   "AI-101",
+   "app/Console/Commands/Storage/SetupDropboxStorageCommand.php",
+   48,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "AI-101",
+   "app/Helpers/MbidReader.php",
+   15,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "AI-101",
+   "app/Http/Integrations/LemonSqueezy/LemonSqueezyConnector.php",
+   16,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "AI-101",
+   "app/Http/Integrations/Wikidata/WikidataConnector.php",
+   14,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "AI-101",
+   "app/Pipelines/Encyclopedia/GetArtistImageUsingWikidataId.php",
+   64,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "AI-101",
+   "app/Services/Integrations/LastfmService.php",
+   135,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "AI-101",
+   "app/Services/PwaManifestService.php",
+   9,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "AI-101",
+   "app/Services/SongStorages/DropboxStorage.php",
+   36,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "AI-101",
+   "config/ai.php",
+   104,
+   "LOW",
+   "REVIEW"
+  ],
+  [
+   "AI-101",
+   "config/app.php",
+   68,
+   "LOW",
+   "REVIEW"
+  ],
+  [
+   "AI-101",
+   "config/filesystems.php",
+   130,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "AI-101",
+   "config/koel.php",
+   145,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "AI-101",
+   "config/koel.php",
+   146,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "AI-101",
+   "config/koel.php",
+   156,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "AI-101",
+   "config/koel.php",
+   159,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "AI-101",
+   "config/koel.php",
+   168,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "AI-101",
+   "config/koel.php",
+   172,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "AI-101",
+   "config/koel.php",
+   177,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "AI-101",
+   "config/koel.php",
+   261,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "AI-101",
+   "config/koel.php",
+   264,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "AI-101",
+   "config/queue.php",
+   57,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "AI-101",
+   "config/services.php",
+   55,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "AI-101",
+   "docs/.vitepress/config.mts",
+   53,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "AI-101",
+   "docs/.vitepress/config.mts",
+   56,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "AI-101",
+   "docs/config.ts",
+   7,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "AI-101",
+   "resources/assets/js/config/sponsors.ts",
+   17,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "AI-101",
+   "resources/assets/js/config/sponsors.ts",
+   25,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "AI-101",
+   "resources/assets/js/config/sponsors.ts",
+   32,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "AI-101",
+   "resources/assets/js/config/visualizers.ts",
+   8,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "AI-101",
+   "resources/assets/js/config/visualizers.ts",
+   35,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "AI-102",
+   "config/database.php",
+   126,
+   "HIGH",
+   "CONFIRMED"
+  ],
+  [
+   "AI-102",
+   "config/database.php",
+   141,
+   "HIGH",
+   "CONFIRMED"
+  ],
+  [
+   "IL-101",
+   ".github/workflows/test-backend-mariadb.yml",
+   39,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-101",
+   ".github/workflows/test-backend-mariadb.yml",
+   40,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-101",
+   ".github/workflows/test-backend-mariadb.yml",
+   54,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-101",
+   ".github/workflows/test-backend-pgsql.yml",
+   39,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-101",
+   ".github/workflows/test-backend-pgsql.yml",
+   53,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-101",
+   "app/Models/User.php",
+   110,
+   "CRITICAL",
+   "CONFIRMED"
+  ],
+  [
+   "IL-101",
+   "app/Models/User.php",
+   111,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-101",
+   "docs/.vitepress/config.mts",
+   39,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-102",
+   "api-docs/api.yaml",
+   494,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-102",
+   "api-docs/api.yaml",
+   1249,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-102",
+   "api-docs/api.yaml",
+   1700,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-102",
+   "app/Helpers.php",
+   178,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-102",
+   "app/Http/Controllers/Demo/NewSessionController.php",
+   27,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-102",
+   "app/Http/Integrations/Lastfm/Auth/LastfmAuthenticator.php",
+   65,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-102",
+   "app/Services/License/LicenseService.php",
+   134,
+   "CRITICAL",
+   "CONFIRMED"
+  ],
+  [
+   "IL-102",
+   "app/Services/SongStorages/LocalStorage.php",
+   79,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-102",
+   "app/Services/SongStorages/RemoteDiskStorage.php",
+   108,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-102",
+   "app/Services/Subsonic/Authenticators/TokenAuthenticator.php",
+   32,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-102",
+   "app/Services/Upload/DuplicateUploadService.php",
+   32,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-102",
+   "database/factories/SongFactory.php",
+   34,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-102",
+   "database/factories/TranscodeFactory.php",
+   18,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-104",
+   "resources/assets/js/visualizers/default.ts",
+   94,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-109",
+   "app/Helpers/MbidReader.php",
+   15,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-111",
+   ".env.example",
+   9,
+   "LOW",
+   "CONFIRMED"
+  ],
+  [
+   "IL-111",
+   ".env.example",
+   334,
+   "LOW",
+   "CONFIRMED"
+  ],
+  [
+   "IL-111",
+   "config/app.php",
+   77,
+   "LOW",
+   "CONFIRMED"
+  ],
+  [
+   "IL-113",
+   "docs/guide/running-with-frankenphp.md",
+   27,
+   "MEDIUM",
+   "CONFIRMED"
+  ],
+  [
+   "IL-504",
+   "scripts/koel-init.php",
+   7,
+   "HIGH",
+   "REVIEW"
+  ],
+  [
+   "IL-505",
+   "resources/assets/js/utils/helpers.ts",
+   157,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-515",
+   "database/migrations/2021_06_04_153259_convert_user_preferences_from_array_to_json.php",
+   14,
+   "HIGH",
+   "REVIEW"
+  ],
+  [
+   "IL-515",
+   "database/migrations/2022_07_07_203511_convert_settings_to_json.php",
+   11,
+   "HIGH",
+   "REVIEW"
+  ],
+  [
+   "IL-516",
+   "app/Services/BuildIdentifier.php",
+   17,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-520",
+   ".env.example",
+   3,
+   "MEDIUM",
+   "CONFIRMED"
+  ]
+ ]
+}

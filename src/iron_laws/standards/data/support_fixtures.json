@@ -8,9 +8,13 @@
    "negative": 3,
    "positive": 5
   },
+  "rust": {
+   "negative": 0,
+   "positive": 1
+  },
   "typescript": {
    "negative": 1,
-   "positive": 1
+   "positive": 2
   }
  },
  "AI-102": {
@@ -20,6 +24,14 @@
   },
   "kind:compose": {
    "negative": 1,
+   "positive": 1
+  },
+  "kind:shell": {
+   "negative": 0,
+   "positive": 1
+  },
+  "php": {
+   "negative": 0,
    "positive": 1
   },
   "python": {
@@ -38,7 +50,7 @@
   },
   "typescript": {
    "negative": 1,
-   "positive": 1
+   "positive": 2
   }
  },
  "AI-104": {
@@ -106,7 +118,7 @@
  "AI-110": {
   "kind:actions": {
    "negative": 0,
-   "positive": 1
+   "positive": 2
   },
   "kind:compose": {
    "negative": 1,
@@ -128,6 +140,18 @@
   }
  },
  "AI-112": {
+  "csharp": {
+   "negative": 0,
+   "positive": 1
+  },
+  "java": {
+   "negative": 0,
+   "positive": 1
+  },
+  "php": {
+   "negative": 0,
+   "positive": 1
+  },
   "python": {
    "negative": 1,
    "positive": 3
@@ -258,7 +282,7 @@
   },
   "javascript": {
    "negative": 0,
-   "positive": 1
+   "positive": 2
   },
   "python": {
    "negative": 1,
@@ -438,25 +462,45 @@
   }
  },
  "IL-101": {
+  "csharp": {
+   "negative": 0,
+   "positive": 2
+  },
+  "go": {
+   "negative": 0,
+   "positive": 1
+  },
+  "java": {
+   "negative": 0,
+   "positive": 3
+  },
   "javascript": {
    "negative": 1,
+   "positive": 5
+  },
+  "kind:actions": {
+   "negative": 0,
+   "positive": 1
+  },
+  "kind:compose": {
+   "negative": 0,
    "positive": 2
   },
   "kind:env": {
    "negative": 1,
-   "positive": 1
+   "positive": 2
   },
   "kind:json": {
    "negative": 2,
-   "positive": 1
+   "positive": 6
   },
   "kind:properties": {
    "negative": 0,
-   "positive": 2
+   "positive": 3
   },
   "kind:shell": {
    "negative": 1,
-   "positive": 1
+   "positive": 2
   },
   "kind:template": {
    "negative": 1,
@@ -464,15 +508,15 @@
   },
   "kind:yaml": {
    "negative": 2,
-   "positive": 1
+   "positive": 4
   },
   "php": {
    "negative": 1,
-   "positive": 1
+   "positive": 3
   },
   "python": {
    "negative": 7,
-   "positive": 5
+   "positive": 8
   },
   "rust": {
    "negative": 0,
@@ -480,7 +524,7 @@
   },
   "typescript": {
    "negative": 1,
-   "positive": 2
+   "positive": 4
   }
  },
  "IL-102": {
@@ -488,17 +532,29 @@
    "negative": 2,
    "positive": 0
   },
+  "csharp": {
+   "negative": 0,
+   "positive": 1
+  },
   "java": {
    "negative": 1,
    "positive": 2
   },
   "javascript": {
    "negative": 0,
+   "positive": 3
+  },
+  "kind:doc": {
+   "negative": 0,
+   "positive": 1
+  },
+  "php": {
+   "negative": 0,
    "positive": 1
   },
   "python": {
    "negative": 3,
-   "positive": 3
+   "positive": 6
   }
  },
  "IL-103": {
@@ -508,9 +564,13 @@
   }
  },
  "IL-104": {
+  "java": {
+   "negative": 0,
+   "positive": 1
+  },
   "javascript": {
    "negative": 1,
-   "positive": 1
+   "positive": 2
   },
   "python": {
    "negative": 1,
@@ -530,7 +590,7 @@
   },
   "javascript": {
    "negative": 1,
-   "positive": 1
+   "positive": 3
   },
   "python": {
    "negative": 1,
@@ -555,6 +615,10 @@
   "python": {
    "negative": 1,
    "positive": 2
+  },
+  "typescript": {
+   "negative": 0,
+   "positive": 1
   }
  },
  "IL-109": {
@@ -570,6 +634,18 @@
   }
  },
  "IL-111": {
+  "java": {
+   "negative": 0,
+   "positive": 1
+  },
+  "kind:env": {
+   "negative": 0,
+   "positive": 1
+  },
+  "kind:yaml": {
+   "negative": 0,
+   "positive": 1
+  },
   "python": {
    "negative": 1,
    "positive": 1
@@ -600,6 +676,14 @@
    "negative": 1,
    "positive": 1
   },
+  "kind:sql": {
+   "negative": 0,
+   "positive": 1
+  },
+  "kind:yaml": {
+   "negative": 0,
+   "positive": 2
+  },
   "python": {
    "negative": 0,
    "positive": 1
@@ -612,7 +696,7 @@
   },
   "go": {
    "negative": 2,
-   "positive": 2
+   "positive": 3
   },
   "java": {
    "negative": 1,
@@ -620,7 +704,7 @@
   },
   "javascript": {
    "negative": 2,
-   "positive": 6
+   "positive": 7
   },
   "php": {
    "negative": 1,
@@ -628,15 +712,15 @@
   },
   "python": {
    "negative": 4,
-   "positive": 6
+   "positive": 7
   },
   "rust": {
    "negative": 1,
-   "positive": 3
+   "positive": 5
   },
   "typescript": {
    "negative": 1,
-   "positive": 1
+   "positive": 2
   }
  },
  "IL-302": {
@@ -646,7 +730,7 @@
   },
   "java": {
    "negative": 1,
-   "positive": 1
+   "positive": 3
   },
   "javascript": {
    "negative": 1,
@@ -660,23 +744,31 @@
    "negative": 1,
    "positive": 1
   },
+  "rust": {
+   "negative": 0,
+   "positive": 1
+  },
   "typescript": {
    "negative": 1,
-   "positive": 2
+   "positive": 3
   }
  },
  "IL-303": {
   "java": {
    "negative": 1,
-   "positive": 1
+   "positive": 2
   },
   "javascript": {
    "negative": 1,
    "positive": 2
   },
+  "php": {
+   "negative": 0,
+   "positive": 1
+  },
   "python": {
    "negative": 1,
-   "positive": 1
+   "positive": 2
   },
   "typescript": {
    "negative": 1,
@@ -792,7 +884,7 @@
   },
   "python": {
    "negative": 9,
-   "positive": 10
+   "positive": 11
   },
   "rust": {
    "negative": 1,
@@ -814,7 +906,7 @@
   },
   "java": {
    "negative": 1,
-   "positive": 1
+   "positive": 3
   },
   "javascript": {
    "negative": 4,
@@ -826,7 +918,7 @@
   },
   "python": {
    "negative": 12,
-   "positive": 11
+   "positive": 12
   },
   "typescript": {
    "negative": 2,
@@ -848,7 +940,7 @@
   },
   "typescript": {
    "negative": 1,
-   "positive": 1
+   "positive": 2
   }
  },
  "IL-504": {
@@ -1018,6 +1110,10 @@
   }
  },
  "IL-513": {
+  "java": {
+   "negative": 0,
+   "positive": 1
+  },
   "python": {
    "negative": 1,
    "positive": 1
@@ -1106,7 +1202,7 @@
   },
   "python": {
    "negative": 2,
-   "positive": 2
+   "positive": 3
   },
   "typescript": {
    "negative": 1,

@@ -16,13 +16,16 @@
 """
 
 import json
+import os
 import subprocess
 import sys
 from collections import Counter
+from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 SECURITY_PREFIXES = ("IL-1", "IL-5", "AI-1", "AIA-")
+MAX_PARALLEL_PROJECTS = 6
 
 
 def checkout(work: Path, project: dict, fetch: bool) -> Path | None:
@@ -71,12 +74,15 @@ def main(work: Path, fetch: bool, update: bool) -> int:
     changed = False
     versions = rule_versions()
     unbumped: dict[str, list[str]] = {}
-    for project in projects:
-        root = checkout(work, project, fetch)
+    roots = [checkout(work, project, fetch) for project in projects]
+    with ProcessPoolExecutor(max_workers=min(MAX_PARALLEL_PROJECTS, os.cpu_count() or 1)) as pool:
+        results = list(pool.map(findings, [root for root in roots if root is not None]))
+    scanned = iter(results)
+    for project, root in zip(projects, roots, strict=True):
         if root is None:
             lines += [f"## {project['name']}", "- 받지 못했거나 커밋이 다르다(점검하지 않음).", ""]
             continue
-        current = findings(root)
+        current = next(scanned)
         record_path = ROOT / "realworld" / f"{project['name']}.json"
         record = json.loads(record_path.read_text(encoding="utf-8")) if record_path.is_file() else None
         previous = record["findings"] if record is not None else None

@@ -10,6 +10,7 @@ from tree_sitter import Node
 
 from iron_laws.core.models import Confidence, IronLaw, Severity, Violation
 from iron_laws.engine.ast_tools import (
+    Func,
     body_statements,
     call_index,
     enclosing_function,
@@ -28,10 +29,14 @@ from iron_laws.engine.source import SourceFile
 from iron_laws.rules.base import BaseRule
 from iron_laws.standards import mois_ref
 
-CLEANUP_CALL_RE = re.compile(r"\.(terminate|cancel|close|destroy|abort|disconnect|end|unref|kill|release|stop|dispose)\(.*\)$")
+CLEANUP_CALL_RE = re.compile(r"\.(terminate|cancel|close|destroy|abort|disconnect|end|unref|kill|release|stop|dispose|unlink|rm|rmdir|removeEntry|clean_?up)\(.*\)$", re.DOTALL)
+# 참·거짓으로 답하는 함수의 이름(isValidTimezone, commandExists)과 해석해 보는 함수의 이름(tryParse)
+PROBE_NAME_RE = re.compile(r"^(?:is|has|can|supports?)(?:_|[A-Z])|(?:_e|E)xists$|^try_?[Pp]arse")
 BENIGN_PY_EXCEPTIONS = re.compile(
     r"\b(ImportError|ModuleNotFoundError|StopIteration|StopAsyncIteration|KeyboardInterrupt|CancelledError|queue\.Empty|Empty|BrokenPipeError|GeneratorExit)\b"
 )
+# 찾는 대상이 없다는 뜻만 가진 예외. try 본문이 길어도 무엇이 실패했는지 알 수 있다
+NOT_FOUND_RE = re.compile(r"\b(?:DoesNotExist|NoResultFound)\b")
 DEFAULT_VALUE_RE = re.compile(
     r"^\s*+(return|yield)?\s*+(None|null|nil|false|False|true|True|0|-1|\"\"|''|\[\]|\{\}|undefined|\(\)|string\.Empty|default|new\s+\w+(<[^>]*>)?\(\s*\)|Array\.Empty<[^>]*>\(\)|Optional\.empty\(\)|Collections\.empty\w+\(\))\s*;?\s*$"
 )
@@ -40,7 +45,7 @@ DEFAULT_VALUE_RE = re.compile(
 BROAD_EXCEPTION_RE = re.compile(r"\b(?:Exception|BaseException|Throwable|RuntimeException|Error|SystemException)\b")
 # 입력이 틀리거나 파일이 없는 것이 흔한 결과인 JavaScript 호출. 언어가 예외 종류를 나누지 않아 호출로 구분한다
 JS_EXPECTED_FAILURE_RE = re.compile(
-    r"\bJSON\.parse\(|\bjwt\.(?:verify|decode)\(|\bjwtVerify\(|\batob\(|\bnew URL\(|\bdecodeURI(?:Component)?\(|\b(?:[lf]?stat|access|exists|readFile|readdir|realpath)(?:Sync)?\("
+    r"\bJSON\.parse\(|\bjwt\.(?:verify|decode)\(|\bjwtVerify\(|\batob\(|\bnew URL\(|\bdecodeURI(?:Component)?\(|\.json\(\s*\)|\bfileURLToPath\(|\bIntl\.\w+\(|\b(?:parse|decode|fromJson)[A-Z]?\w*\(|\b(?:[lf]?stat|access|exists|readFile|readdir|realpath)(?:Sync)?\("
 )
 
 
@@ -211,6 +216,14 @@ class SwallowedExceptionRule(BaseRule):
                             severity=Severity.MEDIUM,
                             confidence=Confidence.REVIEW,
                         )
+                    if self._probes(src, handler):
+                        return self.at_node(
+                            src,
+                            handler,
+                            "검사하는 함수가 예외를 '아니다'나 '없다'로 답합니다. 검사 자체가 실패한 경우까지 같은 답이 되어도 괜찮은지 확인하고, 아니면 기록하십시오.",
+                            severity=Severity.MEDIUM,
+                            confidence=Confidence.REVIEW,
+                        )
                     return self.at_node(src, handler, "예외를 잡고 기본값을 반환해 오류를 숨깁니다. 기록하거나 다시 던지십시오.")
             elif DEFAULT_VALUE_RE.match(text):
                 return self.at_node(src, handler, "예외를 잡고 아무 의미 없는 식만 실행합니다. 기록하거나 다시 던지십시오.")
@@ -223,13 +236,25 @@ class SwallowedExceptionRule(BaseRule):
         )
 
     @staticmethod
+    def _probes(src: SourceFile, handler: Node) -> bool:
+        """값이 맞는지·있는지만 답하는 짧은 함수인가. 권한을 묻는 함수(canView, hasPermission)는 실패를 숨기면 원인을 알 수 없으므로 뺀다"""
+        fn = enclosing_function(handler, src.lang)
+        if fn is None or handler.parent is None:
+            return False
+        named = fn.child_by_field_name("name") or (fn.parent.child_by_field_name("name") if fn.parent is not None and fn.parent.type == "variable_declarator" else None)
+        name = src.text_of(named) if named is not None else ""
+        body = handler.parent.child_by_field_name("body")
+        short = body is not None and len(body_statements(body)) <= 3
+        return short and PROBE_NAME_RE.search(name) is not None and re.search(r"(?i)permi|auth|access|role|admin|allow|view|edit", name) is None
+
+    @staticmethod
     def _names_exception(src: SourceFile, header: str) -> bool:
         """잡을 예외를 구체적인 이름으로 적었는가(`except ValueError`, `catch (NumberFormatException e)`). JavaScript의 catch에는 예외 종류가 없다"""
         if src.lang is Lang.CSHARP and re.search(r"\bwhen\s*\(\s*\w+\s+is\s+(?!null\b)\w", header):
             return True  # catch (Exception e) when (e is FormatException)
         if src.lang in JS_FAMILY or BROAD_EXCEPTION_RE.search(header):
             return False
-        return re.search(r"except\s*\*?\s*[(\w]|catch\s*\(\s*\\?\w", header) is not None
+        return re.search(r"except\s*+\*?+\s*+[(\w]|catch\s*+\(\s*+\\?\w", header) is not None
 
     @staticmethod
     def _js_expected_failure(src: SourceFile, handler: Node) -> bool:
@@ -240,6 +265,8 @@ class SwallowedExceptionRule(BaseRule):
     def _narrow_control_flow(self, src: SourceFile, handler: Node, header: str) -> bool:
         """무엇이 실패했는지 알 수 있는 짧은 try 본문의 예외를 넘기는 경우"""
         if self._js_expected_failure(src, handler):
+            return True
+        if NOT_FOUND_RE.search(header):
             return True
         if not self._names_exception(src, header):
             return False
@@ -270,6 +297,10 @@ class SwallowedExceptionRule(BaseRule):
             if CLEANUP_CALL_RE.search(call.callee.rsplit(".catch", 1)[0]):
                 found.append(self.at_node(src, call.node, "정리(close/cancel 등) 호출의 실패를 조용히 넘깁니다. 최선 노력 정리라면 사유를 남기십시오.", severity=Severity.LOW, confidence=Confidence.REVIEW))
                 continue
+            if any(fn.start_byte <= c.start_byte < fn.end_byte and len(src.text_of(c).strip("/#* \t\n")) >= 3 for c in src.comment_nodes):
+                message = "Promise의 실패를 무시하는 이유를 주석으로 남겼지만 로그나 전파는 없습니다. 의도한 생략이면 오철칙 억제 주석으로 사유를 명시하십시오."
+                found.append(self.at_node(src, call.node, message, severity=Severity.LOW, confidence=Confidence.REVIEW))
+                continue
             if body.type == "statement_block":
                 if body_statements(body) and not all(s.type in ("return_statement", "empty_statement") for s in body_statements(body)):
                     continue
@@ -298,6 +329,10 @@ class SwallowedExceptionRule(BaseRule):
                 if not re.search(r"\berr\w*\s*!=\s*nil", src.text_of(cond)):
                     continue
                 if has_throw(src, block) or has_logging(src, block):
+                    continue
+                expected = self._go_expected(src, cond, node, block)
+                if expected is not None:
+                    found.append(self.at_node(src, node, expected, severity=Severity.LOW, confidence=Confidence.REVIEW))
                     continue
                 stmts = body_statements(block)
                 if not stmts:
@@ -336,6 +371,16 @@ class SwallowedExceptionRule(BaseRule):
         return found
 
     @staticmethod
+    def _go_expected(src: SourceFile, cond: Node, node: Node, block: Node) -> str | None:
+        """오류를 넘기는 이유를 주석으로 적었거나, 접속이 끊긴 이용자에게 응답을 쓰다 실패한 경우의 안내"""
+        if any(block.start_byte <= c.start_byte and c.end_byte <= block.end_byte and len(src.text_of(c).strip("/* \t\n")) >= 5 for c in src.comment_nodes):
+            return "오류를 넘기는 이유를 주석으로 남겼지만 기록이나 전파는 없습니다. 의도한 생략이 맞는지 확인하십시오."
+        started = node.child_by_field_name("initializer")
+        if started is not None and re.search(r"\b(?:io\.WriteString|fmt\.Fprint\w*)\(\s*w\b|\bw\.Write\w*\(", src.text_of(started)):
+            return "응답을 쓰다 난 오류를 넘깁니다. 이용자가 접속을 끊은 경우가 대부분이지만, 다른 원인도 구분해야 하는지 확인하십시오."
+        return None
+
+    @staticmethod
     def _go_returns_error(src: SourceFile, node: Node) -> bool:
         """감싼 함수의 마지막 반환 형식이 error인가"""
         fn = enclosing_function(node, src.lang)
@@ -364,6 +409,8 @@ class SwallowedExceptionRule(BaseRule):
             elif node.type == "expression_statement" and node.named_children:
                 expr = node.named_children[0]
                 if expr.type == "call_expression" and re.search(r"\.ok\(\)$", src.text_of(expr)):
+                    if re.search(r"\.inspect_err\(", src.text_of(expr)) and has_logging(src, expr):
+                        continue  # 오류를 기록한 뒤에 버린다
                     found.append(self.at_node(src, node, ".ok()로 Result를 Option으로 바꿔 오류를 버립니다."))
             elif node.type == "match_arm":
                 pattern = node.child_by_field_name("pattern")
@@ -374,6 +421,12 @@ class SwallowedExceptionRule(BaseRule):
                 if vtext in ("{}", "()", "{ }") or re.fullmatch(r"\{\s*\}", vtext):
                     if "NotFound" in src.text_of(pattern):
                         found.append(self.at_node(src, node, "대상이 없다는 오류(NotFound)만 골라 넘어갑니다. 없는 것이 정상인지 확인하십시오.", severity=Severity.MEDIUM, confidence=Confidence.REVIEW))
+                        continue
+                    if re.search(r"Err\(\s*_[a-z]\w*\s*\)", src.text_of(pattern)):
+                        found.append(self.at_node(src, node, "오류 변수의 이름으로 넘기는 이유를 밝혔지만 기록은 없습니다. 의도한 생략이 맞는지 확인하십시오.", severity=Severity.LOW, confidence=Confidence.REVIEW))
+                        continue
+                    if re.search(r"Err\(\s*&?\w+::|\)\s*if\s", src.text_of(pattern)):
+                        found.append(self.at_node(src, node, "정해 둔 종류의 오류만 골라 넘어갑니다. 넘겨도 되는 오류인지 확인하십시오.", severity=Severity.MEDIUM, confidence=Confidence.REVIEW))
                         continue
                     found.append(self.at_node(src, node, "Err 분기를 비워 오류를 삼킵니다."))
         for m in re.finditer(r"\.(parse|read_to_string|open|send|write_all|flush|try_into|from_str)\b[^;\n]*\.unwrap_or(_default|_else)?\(", src.code_text):
@@ -543,6 +596,7 @@ def has_logging_line(line: str) -> bool:
 
 
 class AuthBypassRule(BaseRule):
+    version = 2
     rule_id = "IL-303"
     name = "인증/인가 무력화 및 가짜 통과 코드 탐지"
     iron_law = IronLaw.LAW_3
@@ -554,14 +608,33 @@ class AuthBypassRule(BaseRule):
         r"(?i)^(is_?admin|is_?authenticated|is_?authorized|authenticate\w*|authorize\w*|verify_?token|check_?auth\w*|check_?permission\w*|has_?permission|has_?role|require_?auth\w*|requires?_?login|login_?required|ensure_?auth\w*|protect|is_?logged_?in|validate_?token|verify_?user|isAdmin)$"
     )
     trivial_body = re.compile(r"^\s*+\{?\s*+(?:return\s++(?:True|true|1)|next\(\)|return\s++next\(\)|pass|return|\.\.\.)\s*+;?\s*+\}?\s*+$")
+    form_request = re.compile(r"class\s+\w+\s+extends\s+\w*Request\b")
     permit_all = re.compile(r"anyRequest\(\)\s*\.permitAll\(\)|requestMatchers\(\s*\"/\*\*\"\s*\)\s*\.permitAll\(\)|antMatchers\(\s*\"/\*\*\"\s*\)\s*\.permitAll\(\)|AllowAnonymous\]\s*\n?\s*\[?ApiController")
+
+    @staticmethod
+    def _declaration_only(src: SourceFile, fn: Func) -> bool:
+        """구현은 다른 클래스가 맡고 형식만 적은 함수인가(Protocol, @abstractmethod, @overload)"""
+        if src.lang is not Lang.PYTHON:
+            return False
+        above = "\n".join(src.code_lines[max(0, fn.start_line - 4) : fn.start_line])
+        if re.search(r"@(?:\w+\.)*(?:abstractmethod|overload)\b", above):
+            return True
+        owner = fn.node.parent
+        while owner is not None and owner.type != "class_definition":
+            owner = owner.parent
+        bases = owner.child_by_field_name("superclasses") if owner is not None else None
+        return bases is not None and re.search(r"\bProtocol\b", src.text_of(bases)) is not None
+
+    def _form_request(self, src: SourceFile, fn: Func) -> bool:
+        """라우트마다 만드는 Laravel 입력 검사 클래스의 authorize()인가"""
+        return src.lang is Lang.PHP and fn.name == "authorize" and self.form_request.search(src.code_text) is not None
 
     def check(self, src: SourceFile) -> list[Violation]:
         found = []
         if src.root is None:
             return found
         for fn in iter_functions(src):
-            if not self.auth_fn.match(fn.name):
+            if not self.auth_fn.match(fn.name) or fn.node.type == "constructor_declaration":
                 continue
             body = fn.body
             if body is None:
@@ -571,8 +644,13 @@ class AuthBypassRule(BaseRule):
                     found.append(self.at_node(src, fn.node, f"{fn.name}이(가) 항상 통과합니다."))
                 continue
             stmts = body_statements(body)
+            if self._declaration_only(src, fn):
+                continue
             if body.type not in ("block", "statement_block", "compound_statement", "declaration_list") and re.match(r"\s*(true|True)\s*$", src.text_of(body)):
                 found.append(self.at_node(src, fn.node, f"{fn.name}이(가) 항상 통과합니다."))
+            elif 0 < len(stmts) <= 1 and self.trivial_body.match(src.text_of(stmts[0])) and self._form_request(src, fn):
+                message = "Laravel FormRequest의 authorize()가 누구에게나 요청을 허용합니다. 라우트의 미들웨어나 정책(Policy)에서 권한을 확인하는지 보십시오."
+                found.append(self.at_node(src, fn.node, message, severity=Severity.MEDIUM, confidence=Confidence.REVIEW))
             elif 0 < len(stmts) <= 1 and self.trivial_body.match(src.text_of(stmts[0])):
                 found.append(self.at_node(src, fn.node, f"{fn.name}이(가) 검사 없이 항상 통과시킵니다."))
             elif not stmts and src.lang is not Lang.PYTHON:

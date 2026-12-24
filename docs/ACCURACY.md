@@ -35,40 +35,73 @@ Java, JavaScript, Python, C#, Go, Rust, PHP, C/C++ 오픈소스 프로젝트 수
 
 `benchmarks/realworld/projects.json`의 고정 커밋 프로젝트를 점검하고, 이전 기록과 달라진 보안 지적을 사람이 분류한다(`benchmarks/realworld_loop.py`). 커밋이 고정되어 있으므로 지적이 달라지면 오철칙이 바뀐 것이다.
 
-저장해 둔 1.11.0 기록(`benchmarks/realworld/<이름>.json`, 보안 규칙만)과 현재 버전의 결과를 비교했다. 규칙, 파일, 줄, 심각도, 확정 여부 가운데 하나라도 다르면 새로 생기거나 사라진 지적으로 센다.
+저장해 둔 기록(`benchmarks/realworld/<이름>.json`)은 보안 규칙의 지적만 담는다. 규칙, 파일, 줄, 심각도, 확정 여부 가운데 하나라도 다르면 달라진 지적으로 센다. 앞의 네 곳은 일부러 취약하게 만든 실습용 앱과 예제이고, 나머지 여덟 곳은 실제로 쓰는 프로젝트다.
 
-| 프로젝트 | 새로 생긴 보안 지적 | 사라진 보안 지적 | 공개 API 모드에서 늘어나는 `확인 필요` |
-|---|---:|---:|---:|
-| WebGoat | 26 | 2 | 20 |
-| NodeGoat | 2 | 0 | 0 |
-| juice-shop | 4 | 0 | 11 |
-| spring-petclinic | 0 | 0 | 0 |
+| 프로젝트 | 확정 CRITICAL | 확정 HIGH | 그 밖의 확정 | `확인 필요` | 공개 API 모드에서 늘어나는 `확인 필요` |
+|---|---:|---:|---:|---:|---:|
+| juice-shop | 38 | 8 | 3 | 309 | 9 |
+| NodeGoat | 6 | 1 | 4 | 9 | 0 |
+| WebGoat | 35 | 23 | 5 | 120 | 20 |
+| spring-petclinic | 1 | 0 | 0 | 10 | 0 |
+| djangoproject | 1 | 1 | 3 | 102 | 21 |
+| uptime-kuma | 1 | 4 | 13 | 152 | 3 |
+| umami | 2 | 0 | 0 | 56 | 0 |
+| zipkin | 0 | 0 | 8 | 18 | 1 |
+| gotify | 1 | 1 | 0 | 6 | 1 |
+| koel | 2 | 2 | 5 | 56 | 0 |
+| BaGet | 0 | 0 | 3 | 16 | 0 |
+| miniserve | 0 | 0 | 0 | 9 | 0 |
 
-- WebGoat의 새 지적 26건 가운데 22건은 인증·감사 규칙(AI-123·124·128, IL-532)의 지적이고, 모두 규칙의 정의에 맞는다. WebGoat는 실습용 앱이라, 맞는 지적이라도 고칠 대상이라는 뜻은 아니다.
+- WebGoat에는 인증·감사 규칙(AI-123·124·128, IL-532)의 지적이 22건 있고, 모두 규칙의 정의에 맞는다. WebGoat는 실습용 앱이라, 맞는 지적이라도 고칠 대상이라는 뜻은 아니다.
 - IL-536(ReDoS 후보)이 네 프로젝트에서 4건을 낸다. NodeGoat `profile.js`의 `([0-9]+)+\#`는 지수 시간이고 NodeGoat가 ReDoS 실습으로 넣은 정규식이다. NodeGoat `session.js`의 `^[\S]+@[\S]+\.[\S]+$`, juice-shop `customizeApplication.ts`와 WebGoat `CrossSiteScriptingLesson5a.java`의 `.*`가 여럿 이어진 정규식은 다항 시간이다. 네 건 모두 구조 판정이 맞고, 요청 값이 닿는지는 확인하지 않았다.
 - 22건의 내용은 다음과 같다. AI-128 9건은 관리자 비밀번호 초기화, 초기화 링크 발급·비밀번호 변경, 이체, 사용자 추가·가입이다. IL-532 10건은 비밀번호나 보안 질문 답을 받아 확인하는 라우트다. AI-123 1건은 요청으로 받은 `User`를 비밀번호 필드까지 그대로 돌려주는 경우다. AI-124 2건은 GET으로 메일을 읽음 처리하는 `/mail`과 실습 진행을 초기화하는 `/service/restartlesson.mvc`다.
 - WebGoat `ProfileUploadRetrieval.java:108`의 IL-502는 맞는 지적이다. 쿼리 문자열에 `..`과 `/`가 있는지만 검사하므로, URL 인코딩한 `id` 값은 검사를 지나 파일 경로에 들어간다.
-- WebGoat IL-515 2건은 같은 줄의 판정이 바뀐 것이다(새로 생김·사라짐 각 2건). `SerializationHelper.java:23`은 데이터가 메서드 매개변수이고 프로젝트 안에 이 메서드를 부르는 곳이 없어 출처를 알 수 없으므로 `확인 필요`다. 요청 값을 역직렬화하는 `InsecureDeserializationTask.java:45`는 확정 CRITICAL이다.
+- WebGoat의 IL-515는 2건이다. `SerializationHelper.java:23`은 데이터가 메서드 매개변수이고 프로젝트 안에 이 메서드를 부르는 곳이 없어 출처를 알 수 없으므로 `확인 필요`다. 요청 값을 역직렬화하는 `InsecureDeserializationTask.java:45`는 확정 CRITICAL이다.
 - juice-shop `server.ts:271`(`path.resolve`)·`:276`(`fs.readFile`)의 `확인 필요` 2건은 오탐이다. 정규화한 경로를 구분자 없이 `startsWith`로 기준 폴더와 비교해서 `확인 필요`로 냈지만, 경로가 `/`로 시작하는 `req.path`를 `path.normalize`로 정리한 값이라 기준 폴더 밖으로 나가지 못한다.
 - juice-shop `server.ts:617`의 AI-128은 비밀번호 변경 라우트(`/rest/user/change-password`)에 감사 기록이 없다는 지적으로, 규칙의 정의에 맞는다.
 - 공개 API 모드에서 늘어나는 지적은 모두 `확인 필요`이고, 확정 지적은 두 모드가 같다.
 
+### 통과를 막는 지적의 정밀도
+
+기본 설정에서 통과를 막는 지적은 확정 CRITICAL과 HIGH다. 실제로 쓰는 공개 프로젝트 8곳에서 이 지적을 모두 읽고 맞는 지적의 비율을 셌다. 고치거나 사유를 남겨야 하는 코드면 맞는 지적으로, 값의 형식을 확인하는 함수나 자원을 정리하는 호출처럼 그대로 두어도 되는 코드면 틀린 지적으로 셌다. compose 파일에 적힌 기본 비밀번호는 맞는 지적이다.
+
+| 구분 | CRITICAL 지적 | 맞는 지적 | 비율 | HIGH 지적 | 맞는 지적 | 비율 |
+|---|---:|---:|---:|---:|---:|---:|
+| 규칙을 다듬는 데 쓰기 전 | 90 | 14 | 16% | 162 | 80 | 49% |
+| 여기서 나온 오탐 원인을 고친 뒤 | 15 | 14 | 93% | 132 | 80 | 61% |
+
+- 처음 점검하는 프로젝트에서는 윗줄에 가까운 결과를 예상해야 한다. 아랫줄은 같은 8곳의 오탐을 보고 고친 뒤의 값이다.
+- 윗줄의 CRITICAL 오탐은 대부분 하드코딩된 비밀(IL-101)이고, 번역 파일의 문구, 제품을 구분하는 UUID, 시험 프로젝트의 값처럼 프로젝트마다 한두 가지 원인에 몰려 있었다. 원인 하나가 지적 수십 건을 만들기 때문에 비율이 프로젝트에 따라 크게 달라진다.
+- 같은 8곳에서 1.15.2가 낸 통과를 막는 지적은 CRITICAL 1,042건, HIGH 362건이다.
+- 고친 뒤 남은 HIGH 오탐 52건 가운데 35건은 예외를 넘기는 코드(IL-301)다. 값이 맞는지 확인하거나 브라우저 기능이 있는지 살펴보려고 예외를 잡는 짧은 코드가 많다. 이 규칙의 77건 가운데 맞는 지적은 42건이다.
+
+| 프로젝트 | 커밋 | 언어 |
+|---|---|---|
+| Sonarr/Sonarr | `f8e9c8e6c363` | C#, TypeScript |
+| binwiederhier/ntfy | `eb9d1bc97f79` | Go, JavaScript |
+| kanboard/kanboard | `75eaa1617189` | PHP |
+| netbox-community/netbox | `d0ccb7fe26ce` | Python |
+| outline/outline | `4f09d6c2c0ea` | TypeScript |
+| rustdesk/rustdesk-server | `691a45e851f6` | Rust |
+| thedevs-network/kutt | `d29825d2eed1` | JavaScript |
+| traccar/traccar | `d4d01b9a1ab8` | Java |
+
 ## 3. OWASP Benchmark v1.2 (Java, 2,740개 테스트)
 
 - 데이터: BenchmarkJava 커밋 `10dfcc54ad02dcfcb358b0ba4a0fef8c919a6d17`
-- 측정 도구: `benchmarks/owasp_benchmark.py`, 측정 버전: 1.12.1
+- 측정 도구: `benchmarks/owasp_benchmark.py`, 측정 버전: 1.15.2 다음 개발 판
 - 저장소 루트를 점검해 도우미 클래스(`helpers`)와 설정 파일(`src/main/resources/benchmark.properties`)까지 분석하고, 채점은 `testcode` 아래 사례 파일만 한다.
 - 점수 = TPR(취약 사례를 잡은 비율) − FPR(안전 사례를 잘못 잡은 비율)
 - `확정`은 외부 입력이 닿는 것이 코드에서 확인된 지적만, `전체`는 `확인 필요` 지적까지 센 결과다.
 
 | 분류 | 확정 TPR | 확정 FPR | 확정 점수 | 전체 점수 |
 |---|---|---|---|---|
-| SQL 삽입 (sqli) | 100.0% | 0.0% | +100.0% | +69.8% |
+| SQL 삽입 (sqli) | 100.0% | 0.0% | +100.0% | +80.6% |
 | XSS (xss) | 100.0% | 0.0% | +100.0% | +100.0% |
 | 명령어 삽입 (cmdi) | 100.0% | 0.0% | +100.0% | +100.0% |
 | 경로 조작 (pathtraver) | 100.0% | 0.0% | +100.0% | +100.0% |
-| LDAP 삽입 (ldapi) | 100.0% | 0.0% | +100.0% | +56.2% |
-| XPath 삽입 (xpathi) | 100.0% | 0.0% | +100.0% | +80.0% |
+| LDAP 삽입 (ldapi) | 100.0% | 0.0% | +100.0% | +71.9% |
+| XPath 삽입 (xpathi) | 100.0% | 0.0% | +100.0% | +90.0% |
 | 취약 암호 (crypto) | 100.0% | 0.0% | +100.0% | +100.0% |
 | 취약 해시 (hash) | 100.0% | 0.0% | +100.0% | +100.0% |
 | 쿠키 보안 속성 (securecookie) | 0.0% | 0.0% | +0.0% | +100.0% |

@@ -424,10 +424,15 @@ def _without_config_urls(src: SourceFile, text: str) -> str:
     return re.sub(rf"\b(?:{'|'.join(map(re.escape, sorted(names)))})\.searchParams\b", "", text) if names else text
 
 
+_CS_UPLOAD_RE = re.compile(r"\bIFormFile|\bHttpPostedFile|\bIBrowserFile|\bMultipart|\bContentDisposition|\bRequest\.(?:Form|Files)\b|\[From(?:Body|Form|Query|Route)\b")
+
+
 def file_source_in(src: SourceFile, text: str, cli: bool, at: Node | None = None) -> bool:
     """파일 정보와 요청 객체의 선언 형식으로 text에 입력 원천이 있는지 본다."""
     if src.lang in JS_FAMILY and ".searchParams" in text:
         text = _without_config_urls(src, text)
+    if src.lang is Lang.CSHARP and ".FileName" in text and not _CS_UPLOAD_RE.search(src.text):
+        text = text.replace(".FileName", "")  # 업로드를 받지 않는 파일의 FileName은 DB 행이나 설정의 이름이다
     if _source_in(text, cli, src.lang, archive_file(src)):
         return True
     if src.lang is Lang.JAVA:

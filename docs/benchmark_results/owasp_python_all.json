@@ -1,11 +1,11 @@
 {
-  "tool_version": "1.12.1",
+  "tool_version": "1.15.2",
   "dataset": "OWASP Benchmark for Python 0.1",
   "dataset_commit": "f1291485808b66e20ddb6b01b10dc71b3df8c8ba",
   "mode": "all",
   "command": "benchmarks/owasp_benchmark_python.py <BenchmarkPython 폴더> f1291485808b66e20ddb6b01b10dc71b3df8c8ba all",
   "scan_root": ".",
-  "files": 2508,
+  "files": 2509,
   "categories": {
     "cmdi": {
       "TP": 13,

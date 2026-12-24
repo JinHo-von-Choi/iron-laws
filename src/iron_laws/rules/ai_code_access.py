@@ -3,6 +3,8 @@
 
 import re
 
+from tree_sitter import Node
+
 from iron_laws.core.models import Confidence, IronLaw, RuleLayer, Severity, Violation
 from iron_laws.engine.ast_tools import (
     bare_callee,
@@ -70,10 +72,43 @@ class LoggingSafetyRule(AiRule):
     # 토큰의 개수나 비밀 파일의 위치처럼, 비밀 값 자체가 아닌 것의 이름
     not_value = re.compile(
         r"(?i)(?:count|counts|usage|total|limit|budget|length|len|size|remaining|used|cost|dir|directory|path|file|filename|name|type|id|ttl|expir\w*|expires_?(?:at|in)|tokenizer)$|"
+        r"^(?:continuation|cancellation|page|next|truncated|masked|csrf)_?(?:token|secret)$|"
         r"(?:^|_)(?:total|max|min|num|n|input|output|prompt|completion|cached|reasoning|used|remaining|context)_?tokens?$"
     )
     whole_request = re.compile(r"\b(request\.(json|form|data|get_json\(\))|req\.(body|headers)|request\.(body|headers))\b")
     sanitized = re.compile(r"(?i)repr\(|%r|json\.dumps|escape|sanitize|replace\(|encode|strip\(|quote\(|JSON\.stringify|StringEscapeUtils|Encode")
+
+    # 값 자체를 돌려주는 속성과 메서드. 이것이 아니면 `token.getUsername()`처럼 토큰의 다른 정보를 꺼내는 것이다
+    value_access = re.compile(r"(?i)^(?:get)?(?:raw_?|plain_?|token_?)?(?:value|text|string|secret|password|token|key|bytes)$|^(?:to_?string|get|trim|strip|sub_?string|substr|slice|encode|decode|lower|upper|to\w*case|join|concat|format|replace\w*)$")
+
+    # 비교 결과(참·거짓)나 가린 값만 돌려주는 호출. 넘긴 값은 기록에 그대로 남지 않는다
+    not_logged = re.compile(r"(?i)(?:^|\.|->)(?:\w*equals?|matches|compare\w*|is_?valid\w*|is_?(?:null|empty|blank)\w*|verify\w*|contains|\w*mask\w*|redact\w*|obfuscat\w*|\w*hash)$")
+
+    def _only_described(self, src: SourceFile, arg: Node) -> set[str]:
+        """비밀 값을 담은 객체에서 다른 정보만 꺼내 쓰는 이름(`token.getSpec().getUsername()`의 token)"""
+        described: set[str] = set()
+        valued: set[str] = set()
+        hidden = [c.node for c in iter_calls(src) if arg.start_byte <= c.node.start_byte and c.node.end_byte <= arg.end_byte and self.not_logged.search(c.callee)]
+        for node in walk(arg):
+            if node.type not in ("identifier", "variable_name") or (node.child_count and node.type == "identifier"):
+                continue
+            if any(c.start_byte <= node.start_byte and node.end_byte <= c.end_byte for c in hidden):
+                described.add(src.text_of(node).lstrip("$"))
+                continue
+            name, last, current = src.text_of(node).lstrip("$"), "", node
+            while (parent := current.parent) is not None and current.id != arg.id:
+                if parent.child_by_field_name("object") == current or parent.child_by_field_name("expression") == current or parent.child_by_field_name("operand") == current:
+                    member = next((n for f in ("property", "attribute", "name", "field") if (n := parent.child_by_field_name(f)) is not None), None)
+                    last = src.text_of(member) if member is not None else last
+                elif parent.type == "conditional_access_expression" and parent.child_by_field_name("condition") == current:  # C#의 a?.B
+                    member = re.search(r"\w+", src.text_of(parent)[len(src.text_of(current)) :])
+                    last = member.group(0) if member is not None else last
+                elif parent.child_by_field_name("function") != current:
+                    break
+                current = parent
+            plural = re.search(r"(?i)(?:secrets|credentials|passwords|keys)$", name) is not None  # secrets.stripe는 비밀 값이다
+            (described if last and not plural and not self.value_access.match(last) and not self.sensitive.search(last) else valued).add(name)
+        return described - valued
 
     def check(self, src: SourceFile) -> list[Violation]:
         found = []
@@ -86,7 +121,7 @@ class LoggingSafetyRule(AiRule):
             for arg in call.args:
                 if is_string_node(arg) and not any(n.type == "interpolation" for n in walk(arg)):
                     continue
-                names = identifiers_in(src, arg)
+                names = identifiers_in(src, arg) - self._only_described(src, arg)
                 if any(self.sensitive.search(n) and not self.not_value.search(n) for n in names):
                     sensitive_hit = True
                     break

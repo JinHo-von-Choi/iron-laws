@@ -1,0 +1,505 @@
+{
+ "tool_version": "1.15.2",
+ "commit": "71b7be542490e6b7b342e4cf6873af592fbc1833",
+ "rule_versions": {
+  "IL-101": 2,
+  "IL-108": 2,
+  "IL-102": 4,
+  "IL-103": 1,
+  "IL-104": 3,
+  "IL-105": 1,
+  "IL-106": 2,
+  "IL-107": 2,
+  "IL-109": 1,
+  "IL-110": 1,
+  "IL-111": 2,
+  "IL-112": 2,
+  "IL-113": 1,
+  "IL-114": 2,
+  "AI-123": 2,
+  "IL-531": 2,
+  "IL-512": 4,
+  "IL-526": 4,
+  "IL-533": 3,
+  "IL-508": 5,
+  "IL-509": 2,
+  "IL-510": 1,
+  "IL-527": 4,
+  "IL-501": 6,
+  "IL-503": 4,
+  "IL-504": 5,
+  "IL-502": 8,
+  "IL-513": 3,
+  "IL-536": 2,
+  "IL-505": 5,
+  "IL-506": 4,
+  "IL-507": 4,
+  "IL-511": 4,
+  "IL-534": 1,
+  "IL-535": 2,
+  "IL-515": 4,
+  "IL-516": 2,
+  "IL-517": 1,
+  "IL-518": 2,
+  "IL-519": 1,
+  "IL-520": 2,
+  "IL-521": 1,
+  "IL-522": 1,
+  "IL-523": 1,
+  "IL-524": 1,
+  "IL-514": 3,
+  "IL-528": 1,
+  "IL-529": 1,
+  "AI-109": 1,
+  "AI-112": 4,
+  "AI-113": 3,
+  "AI-108": 1,
+  "IL-525": 3,
+  "AI-115": 2,
+  "AI-127": 1,
+  "AI-101": 4,
+  "AI-102": 2,
+  "AI-103": 2,
+  "AI-105": 1,
+  "AI-106": 2,
+  "AI-110": 2,
+  "AI-104": 2,
+  "AI-114": 1,
+  "AI-130": 1,
+  "AI-131": 1,
+  "AI-132": 1,
+  "AI-126": 1,
+  "AI-111": 1,
+  "AI-124": 3,
+  "AI-125": 2,
+  "AI-129": 1,
+  "AIA-101": 1,
+  "AIA-102": 3,
+  "AIA-111": 1,
+  "AIA-106": 1,
+  "AIA-110": 1,
+  "AIA-103": 2,
+  "AIA-104": 3,
+  "AIA-105": 2,
+  "AIA-107": 1,
+  "AIA-108": 2,
+  "AIA-109": 1,
+  "AIA-112": 1,
+  "IL-530": 2,
+  "AI-118": 1,
+  "AI-119": 1,
+  "AI-120": 1,
+  "AI-122": 1,
+  "IL-532": 3,
+  "AI-128": 2,
+  "AI-121": 3
+ },
+ "findings": [
+  [
+   "AI-101",
+   "next.config.ts",
+   204,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "AI-101",
+   "packages/api-client/src/http.ts",
+   5,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "AI-101",
+   "scripts/build-geo.js",
+   29,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "AI-101",
+   "scripts/build-geo.js",
+   113,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "AI-101",
+   "scripts/telemetry.js",
+   9,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "AI-101",
+   "src/app/(main)/console/[websiteId]/TestConsolePage.tsx",
+   19,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "AI-101",
+   "src/app/(main)/console/[websiteId]/TestConsolePage.tsx",
+   46,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "AI-101",
+   "src/app/(main)/console/[websiteId]/TestConsolePage.tsx",
+   136,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "AI-101",
+   "src/app/(main)/console/[websiteId]/TestConsolePage.tsx",
+   142,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "AI-101",
+   "src/app/api/send/route.ts",
+   143,
+   "LOW",
+   "REVIEW"
+  ],
+  [
+   "AI-101",
+   "src/app/api/send/route.ts",
+   292,
+   "LOW",
+   "REVIEW"
+  ],
+  [
+   "AI-101",
+   "src/app/share/[slug]/[[...path]]/ShareBranding.tsx",
+   11,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "AI-101",
+   "src/lib/constants.ts",
+   20,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "AI-101",
+   "src/lib/constants.ts",
+   21,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "AI-101",
+   "src/lib/constants.ts",
+   23,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "AI-101",
+   "src/lib/constants.ts",
+   24,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "AI-101",
+   "src/lib/constants.ts",
+   25,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "AI-101",
+   "src/lib/schema.ts",
+   172,
+   "LOW",
+   "REVIEW"
+  ],
+  [
+   "AI-101",
+   "src/tracker/error-utils.ts",
+   25,
+   "LOW",
+   "REVIEW"
+  ],
+  [
+   "AI-105",
+   "docker/proxy.ts",
+   16,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "AI-105",
+   "docker/proxy.ts",
+   24,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "AI-105",
+   "src/lib/cors.ts",
+   5,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "AI-111",
+   "packages/mcp/package.json",
+   1,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "AI-128",
+   "src/app/api/admin/users/[userId]/2fa/route.ts",
+   60,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "AI-128",
+   "src/app/api/teams/[teamId]/users/[userId]/route.ts",
+   72,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "AI-128",
+   "src/app/api/users/[userId]/route.ts",
+   84,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "AI-128",
+   "src/app/api/websites/[websiteId]/transfer/route.ts",
+   7,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-101",
+   ".github/workflows/ci.yml",
+   9,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-101",
+   "docker-compose.yml",
+   8,
+   "CRITICAL",
+   "CONFIRMED"
+  ],
+  [
+   "IL-101",
+   "docker-compose.yml",
+   28,
+   "CRITICAL",
+   "CONFIRMED"
+  ],
+  [
+   "IL-102",
+   "prisma/migrations/24_lowercase_username/migration.sql",
+   3,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-102",
+   "src/declaration.d.ts",
+   9,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-102",
+   "src/lib/crypto.ts",
+   53,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-102",
+   "src/lib/crypto.ts",
+   54,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-104",
+   "scripts/seed/distributions/temporal.ts",
+   66,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-104",
+   "scripts/seed/generators/events.ts",
+   133,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-104",
+   "scripts/seed/generators/events.ts",
+   164,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-501",
+   "src/queries/sql/errors/query.ts",
+   89,
+   "HIGH",
+   "REVIEW"
+  ],
+  [
+   "IL-501",
+   "src/queries/sql/errors/query.ts",
+   116,
+   "HIGH",
+   "REVIEW"
+  ],
+  [
+   "IL-501",
+   "src/queries/sql/errors/query.ts",
+   118,
+   "HIGH",
+   "REVIEW"
+  ],
+  [
+   "IL-501",
+   "src/queries/sql/errors/query.ts",
+   160,
+   "HIGH",
+   "REVIEW"
+  ],
+  [
+   "IL-501",
+   "src/queries/sql/errors/query.ts",
+   171,
+   "HIGH",
+   "REVIEW"
+  ],
+  [
+   "IL-501",
+   "src/queries/sql/errors/query.ts",
+   174,
+   "HIGH",
+   "REVIEW"
+  ],
+  [
+   "IL-501",
+   "src/queries/sql/errors/query.ts",
+   186,
+   "HIGH",
+   "REVIEW"
+  ],
+  [
+   "IL-501",
+   "src/queries/sql/errors/query.ts",
+   194,
+   "HIGH",
+   "REVIEW"
+  ],
+  [
+   "IL-504",
+   "scripts/bump-components.js",
+   39,
+   "HIGH",
+   "REVIEW"
+  ],
+  [
+   "IL-516",
+   "scripts/bump-components.js",
+   35,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-525",
+   "src/app/api/websites/[websiteId]/errors/[issueId]/route.ts",
+   18,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-525",
+   "src/app/mcp/route.ts",
+   76,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-525",
+   "src/app/mcp/route.ts",
+   80,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-532",
+   "src/app/api/2fa/setup/cancel/route.ts",
+   5,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-532",
+   "src/app/api/2fa/setup/initiate/route.ts",
+   16,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-532",
+   "src/app/api/admin/2fa/global/route.ts",
+   8,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-532",
+   "src/app/api/admin/teams/[teamId]/2fa/route.ts",
+   8,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-532",
+   "src/app/api/admin/users/[userId]/2fa/route.ts",
+   31,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-532",
+   "src/app/api/auth/login/route.ts",
+   16,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-532",
+   "src/app/api/auth/verify/route.ts",
+   6,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-536",
+   "src/lib/constants.ts",
+   276,
+   "LOW",
+   "REVIEW"
+  ]
+ ]
+}

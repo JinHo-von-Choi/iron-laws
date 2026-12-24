@@ -39,13 +39,29 @@ class DisabledTestRule(BaseRule):
         (re.compile(r"\[(Ignore|Skip)(\(|\])|\[(Fact|Theory)\([^)]*Skip\s*="), "C# 테스트에 Ignore/Skip이 지정되어 있습니다.", frozenset({Lang.CSHARP})),
         (re.compile(r"#\[ignore\b"), "Rust 테스트에 #[ignore]가 지정되어 있습니다.", frozenset({Lang.RUST})),
     ]
-    reason_re = re.compile(r"Skip\s*=\s*[\"'][^\"']{3,}[\"']|@Disabled\(\s*[\"'][^\"']{3,}|\[Ignore\(\s*[\"'][^\"']{3,}|reason\s*=\s*[\"'][^\"']{3,}")
+    reason_re = re.compile(r"Skip\s*=\s*[\"'][^\"']{3,}[\"']|@Disabled\(\s*[\"'][^\"']{3,}|\[Ignore\(\s*[\"'][^\"']{3,}|reason\s*=\s*[\"'][^\"']{3,}|#\[ignore\s*=\s*[\"'][^\"']{3,}")
     # 조건과 이유를 함께 적은 Playwright의 건너뛰기, 조건에 따라 시험 함수를 고르는 식
     js_conditional = re.compile(
         r"\b(?:it|test|describe)\.(?:skip|fixme)\(\s*(?![\"'`\s)])[^\n]+,\s*[\"'`][^\"'`]{3,}[\"'`]\s*\)|"
+        r"\b(?:it|test|describe)\.(?:skip|fixme)\(\s*(?![\"'`\s)])[^\n]+,\s*[A-Za-z_]\w*\s*\)|"
         r"\?[^?:\n]+:\s*(?:it|test|describe)\.skip\b|\?\s*(?:it|test|describe)\.skip\s*:"
     )
     conditional = re.compile(r"\bt\.Skip(f|Now)?\(|\bself\.skipTest\(|\bpytest\.skip\(|\bmarkTest(Skipped|Incomplete)\(")
+
+    @staticmethod
+    def _whole_call(lines: list[str], line_number: int) -> str:
+        """괄호를 연 채 끝난 줄이면 인자가 적힌 다음 줄까지 이은 글"""
+        line = lines[line_number - 1]
+        if not line.rstrip().endswith("("):
+            return line
+        joined = " ".join(part.strip() for part in lines[line_number - 1 : line_number + 4])
+        return re.sub(r",\s*\)", ")", joined)
+
+    @staticmethod
+    def _reason_beside(src: SourceFile, line_number: int) -> bool:
+        """건너뛰기 표시와 같은 줄의 주석에 사유를 적었는가(`@Disabled // 손으로 실행`). TODO·FIXME는 사유가 아니라 미뤄 둔 일이다"""
+        notes = [src.text_of(c).strip("/#* \t\n") for c in src.comment_nodes if c.start_point[0] == line_number - 1]
+        return any(len(note) >= 5 and not re.match(r"(?i)todo|fixme|xxx|hack", note) for note in notes)
 
     def check(self, src: SourceFile) -> list[Violation]:
         found = []
@@ -54,9 +70,9 @@ class DisabledTestRule(BaseRule):
             matched = False
             for pattern, message, langs in self.unconditional:
                 if src.lang in langs and pattern.search(line):
-                    if src.lang in JS_FAMILY and self.js_conditional.search(line):
+                    if src.lang in JS_FAMILY and self.js_conditional.search(self._whole_call(lines, idx)):
                         found.append(self.at_line(src, idx, "조건에 따라 테스트를 건너뜁니다. 그 조건이 CI에서도 성립해 늘 건너뛰는 것은 아닌지 확인하십시오.", severity=Severity.MEDIUM, confidence=Confidence.REVIEW))
-                    elif self.reason_re.search(line):
+                    elif self.reason_re.search(self._whole_call(lines, idx)) or self._reason_beside(src, idx):
                         found.append(
                             self.at_line(
                                 src,

@@ -1,0 +1,281 @@
+{
+ "tool_version": "1.15.2",
+ "commit": "942bbe9b3769e0c95768ae36472a371018ae4db4",
+ "rule_versions": {
+  "IL-101": 2,
+  "IL-108": 2,
+  "IL-102": 4,
+  "IL-103": 1,
+  "IL-104": 3,
+  "IL-105": 1,
+  "IL-106": 2,
+  "IL-107": 2,
+  "IL-109": 1,
+  "IL-110": 1,
+  "IL-111": 2,
+  "IL-112": 2,
+  "IL-113": 1,
+  "IL-114": 2,
+  "AI-123": 2,
+  "IL-531": 2,
+  "IL-512": 4,
+  "IL-526": 4,
+  "IL-533": 3,
+  "IL-508": 5,
+  "IL-509": 2,
+  "IL-510": 1,
+  "IL-527": 4,
+  "IL-501": 6,
+  "IL-503": 4,
+  "IL-504": 5,
+  "IL-502": 8,
+  "IL-513": 3,
+  "IL-536": 2,
+  "IL-505": 5,
+  "IL-506": 4,
+  "IL-507": 4,
+  "IL-511": 4,
+  "IL-534": 1,
+  "IL-535": 2,
+  "IL-515": 4,
+  "IL-516": 2,
+  "IL-517": 1,
+  "IL-518": 2,
+  "IL-519": 1,
+  "IL-520": 2,
+  "IL-521": 1,
+  "IL-522": 1,
+  "IL-523": 1,
+  "IL-524": 1,
+  "IL-514": 3,
+  "IL-528": 1,
+  "IL-529": 1,
+  "AI-109": 1,
+  "AI-112": 4,
+  "AI-113": 3,
+  "AI-108": 1,
+  "IL-525": 3,
+  "AI-115": 2,
+  "AI-127": 1,
+  "AI-101": 4,
+  "AI-102": 2,
+  "AI-103": 2,
+  "AI-105": 1,
+  "AI-106": 2,
+  "AI-110": 2,
+  "AI-104": 2,
+  "AI-114": 1,
+  "AI-130": 1,
+  "AI-131": 1,
+  "AI-132": 1,
+  "AI-126": 1,
+  "AI-111": 1,
+  "AI-124": 3,
+  "AI-125": 2,
+  "AI-129": 1,
+  "AIA-101": 1,
+  "AIA-102": 3,
+  "AIA-111": 1,
+  "AIA-106": 1,
+  "AIA-110": 1,
+  "AIA-103": 2,
+  "AIA-104": 3,
+  "AIA-105": 2,
+  "AIA-107": 1,
+  "AIA-108": 2,
+  "AIA-109": 1,
+  "AIA-112": 1,
+  "IL-530": 2,
+  "AI-118": 1,
+  "AI-119": 1,
+  "AI-120": 1,
+  "AI-122": 1,
+  "IL-532": 3,
+  "AI-128": 2,
+  "AI-121": 3
+ },
+ "findings": [
+  [
+   "AI-101",
+   "zipkin-junit5/src/main/java/zipkin2/junit5/ZipkinExtension.java",
+   67,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "AI-101",
+   "zipkin-server/src/main/java/zipkin2/server/internal/elasticsearch/ZipkinElasticsearchStorageProperties.java",
+   174,
+   "LOW",
+   "REVIEW"
+  ],
+  [
+   "AI-101",
+   "zipkin-tests/src/main/java/zipkin2/TestObjects.java",
+   34,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "AI-101",
+   "zipkin-tests/src/main/java/zipkin2/storage/ITDependencies.java",
+   557,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "AI-110",
+   "docker/Dockerfile",
+   77,
+   "LOW",
+   "REVIEW"
+  ],
+  [
+   "AI-110",
+   "docker/Dockerfile",
+   84,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "AI-110",
+   "docker/test-images/zipkin-mysql/Dockerfile",
+   21,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "AI-110",
+   "docker/test-images/zipkin-pulsar/Dockerfile",
+   19,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "AI-110",
+   "docker/test-images/zipkin-rabbitmq/Dockerfile",
+   22,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "AI-110",
+   "docker/test-images/zipkin-ui/Dockerfile",
+   52,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "AI-110",
+   "docker/test-images/zipkin-uiproxy/Dockerfile",
+   28,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "AI-112",
+   "zipkin-server/src/main/java/zipkin2/server/internal/BodyIsExceptionMessage.java",
+   35,
+   "LOW",
+   "REVIEW"
+  ],
+  [
+   "AI-112",
+   "zipkin-server/src/main/java/zipkin2/server/internal/ZipkinHttpCollector.java",
+   160,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "AI-121",
+   ".github/workflows/create_release.yml",
+   25,
+   "MEDIUM",
+   "CONFIRMED"
+  ],
+  [
+   "IL-101",
+   "build-bin/docker-compose-zipkin-eureka.yml",
+   17,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-102",
+   "zipkin-storage/elasticsearch/src/main/java/zipkin2/elasticsearch/internal/BulkIndexWriter.java",
+   118,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-102",
+   "zipkin-storage/elasticsearch/src/main/java/zipkin2/elasticsearch/internal/BulkIndexWriter.java",
+   173,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-102",
+   "zipkin-storage/elasticsearch/src/main/java/zipkin2/elasticsearch/internal/BulkIndexWriter.java",
+   176,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-109",
+   "zipkin-junit5/src/main/java/zipkin2/junit5/ZipkinExtension.java",
+   67,
+   "MEDIUM",
+   "REVIEW"
+  ],
+  [
+   "IL-111",
+   "docker/examples/docker-compose-dependencies.yml",
+   9,
+   "LOW",
+   "CONFIRMED"
+  ],
+  [
+   "IL-111",
+   "docker/examples/docker-compose-kafka.yml",
+   15,
+   "LOW",
+   "CONFIRMED"
+  ],
+  [
+   "IL-111",
+   "docker/examples/docker-compose-kafka.yml",
+   17,
+   "LOW",
+   "CONFIRMED"
+  ],
+  [
+   "IL-111",
+   "zipkin/src/main/java/zipkin2/Endpoint.java",
+   39,
+   "LOW",
+   "CONFIRMED"
+  ],
+  [
+   "IL-113",
+   "README.md",
+   37,
+   "MEDIUM",
+   "CONFIRMED"
+  ],
+  [
+   "IL-113",
+   "README.md",
+   59,
+   "MEDIUM",
+   "CONFIRMED"
+  ],
+  [
+   "IL-113",
+   "zipkin-server/README.md",
+   21,
+   "MEDIUM",
+   "CONFIRMED"
+  ]
+ ]
+}

@@ -296,7 +296,7 @@ class PathTraversalRule(SinkRule):
     PATH_CONVERSION = r"(?:toFile|toString|getPath|getAbsolutePath|getAbsoluteFile|getCanonicalPath|getCanonicalFile)"
     CONVERTED_TAIL_RE = re.compile(rf"\.\s*{PATH_CONVERSION}\s*\(\s*\)\s*$")
     # `path.toFile().getAbsolutePath()`처럼 변수 하나를 바꾸기만 한 식
-    CONVERTED_VARIABLE_RE = re.compile(rf"(?<!\w)([A-Za-z_]\w*)(?:\s*+\.\s*+(?:{PATH_CONVERSION}|toPath|toAbsolutePath|normalize|toRealPath)\s*\(\s*\))+")
+    CONVERTED_VARIABLE_RE = re.compile(rf"(?<!\w)([A-Za-z_]\w*)(?:\s*+\.\s*+(?:{PATH_CONVERSION}|toPath|toAbsolutePath|normalize|toRealPath|getParent)\s*\(\s*\))+")
 
     def _path_object_text(self, text: str) -> bool:
         """식이 java.nio.file.Path 값이다: Path로 끝나는 호출이거나 Path.of·Paths.get 호출이고, 끝에서 문자열·File로 바꾸지 않는다"""
@@ -500,6 +500,10 @@ class PathTraversalRule(SinkRule):
                     and not any(redefined_between(src, scope, n, cond.end_byte, call.node.start_byte) for n in checked)
                 ):
                     level = self._check_level(src, cond, checkable, context, None)
+                elif cond.start_byte <= call.node.start_byte and call.node.end_byte <= cond.end_byte:
+                    # `!p.startsWith(base) || !Files.isRegularFile(p)`: 앞의 검사를 통과한 경로만 뒤의 호출에 닿는다
+                    earlier = [self._reject_level(src, t, checkable, context, None, inputs) for t in _or_terms(src, cond) if t.end_byte <= call.node.start_byte]
+                    level = "strong" if "strong" in earlier else next((found for found in earlier if found), None)
             if level == "strong":
                 return level
             best = best or level
@@ -641,6 +645,26 @@ class PathTraversalRule(SinkRule):
 
     SEGMENT_REASON = "이 경로 변수는 라우터가 `/`를 받지 않아 다른 폴더의 파일을 지정하기 어렵습니다. `..`나 역슬래시를 넣어도 안전한지 확인이 필요합니다."
 
+    # 경로가 기준 폴더를 벗어나는지 보는 함수의 이름(checkDirectoryTraversal, ensurePathInside)
+    CONTAINMENT_FN_RE = re.compile(r"(?i)^(?:\w+\.)*(?:check|validate|ensure|assert|verify|reject|prevent|guard|require|is)\w*(?:traversal|inside|within|contained|escape)\w*$")
+
+    def _containment_function(self, src: SourceFile, call: Call, arg: Node) -> str | None:
+        """이 경로를 앞에서 검사한 프로젝트 함수의 이름. 그 함수의 본문까지는 판정하지 않는다"""
+        scope = enclosing_function(call.node, src.lang)
+        names = identifiers_in(src, arg)
+        if scope is not None:
+            names |= {n for name in set(names) for d in reaching_definitions(src, scope, name, arg.start_byte) for n in identifiers_in(src, d)}
+        while scope is not None:
+            own = scope.child_by_field_name("name")
+            if own is not None and self.CONTAINMENT_FN_RE.match(src.text_of(own)):
+                return src.text_of(own)
+            for other in iter_calls(src):
+                if scope.start_byte <= other.node.start_byte and other.node.end_byte <= call.node.start_byte and self.CONTAINMENT_FN_RE.match(other.callee):
+                    if any(names & identifiers_in(src, a) for a in other.args):
+                        return other.callee
+            scope = enclosing_function(scope, src.lang)
+        return None
+
     def guard_verdict(self, src: SourceFile, call: Call, arg: Node, facts: dict[str, PassFacts]) -> str | None:
         """숫자 형식 검사는 지적하지 않는다. `..`를 막고 경로 앞에 고정 기준 폴더가 붙거나,
         정규화한 경로를 구분자 없이 문자열 접두사로 비교하면 확인 필요로 낮춘다"""
@@ -659,6 +683,8 @@ class PathTraversalRule(SinkRule):
             return self.GUARD_SKIP
         if self.CALCULATION_RE.search(call.callee):
             return self.CALCULATION_REASON
+        if (checker := self._containment_function(src, call, arg)) is not None:
+            return f"이 경로는 {checker}에서 검사합니다. 그 함수가 정규화한 경로를 기준 폴더와 비교하고, 벗어나면 예외를 던지는지 확인이 필요합니다."
         if not facts:
             return self.SEGMENT_REASON if self.segment_only(src, arg) else None
         if all(any(".." in b for b in f.blocked) for f in facts.values()):
@@ -738,6 +764,11 @@ class UploadFilenameRule(SinkRule):
         text = src.text_of(call.node)
         if not FILENAME_RE.search(text):
             return True
+        outer = call.node
+        while outer.parent is not None and outer.parent.child_by_field_name("object") == outer:
+            outer = outer.parent
+        if (chained := call_at(src, outer)) is not None and chained.callee.endswith("endsWith"):
+            return True  # 확장자만 비교하고 저장 경로로는 쓰지 않는다
         return bool(re.search(r"(?i)secure_filename|uuid|GetRandomFileName|basename|GetFileName|filepath\.Base", text))
 
     def check(self, src: SourceFile) -> list[Violation]:

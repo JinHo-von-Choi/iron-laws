@@ -2,5 +2,13 @@
   {"name": "juice-shop", "url": "https://github.com/juice-shop/juice-shop.git", "commit": "0e6d909b7466e76bc8deabf2fdb62bc5c849961f"},
   {"name": "NodeGoat", "url": "https://github.com/OWASP/NodeGoat.git", "commit": "c5cb68a7084e4ae7dcc60e6a98768720a81841e8"},
   {"name": "WebGoat", "url": "https://github.com/WebGoat/WebGoat.git", "commit": "10cecda8b93f9ea1439188a6257dfb7fc9c954d5"},
-  {"name": "spring-petclinic", "url": "https://github.com/spring-projects/spring-petclinic.git", "commit": "500158f732419217507c7656904b8e6aa1bcc0d6"}
+  {"name": "spring-petclinic", "url": "https://github.com/spring-projects/spring-petclinic.git", "commit": "500158f732419217507c7656904b8e6aa1bcc0d6"},
+  {"name": "djangoproject", "url": "https://github.com/django/djangoproject.com.git", "commit": "e8ed6436d2d9bbaeaded23725e6cecbdee2ff9e1"},
+  {"name": "uptime-kuma", "url": "https://github.com/louislam/uptime-kuma.git", "commit": "90ad84f78c9f4ae9a00b0dc38cc90496694e6b73"},
+  {"name": "umami", "url": "https://github.com/umami-software/umami.git", "commit": "71b7be542490e6b7b342e4cf6873af592fbc1833"},
+  {"name": "zipkin", "url": "https://github.com/openzipkin/zipkin.git", "commit": "942bbe9b3769e0c95768ae36472a371018ae4db4"},
+  {"name": "gotify", "url": "https://github.com/gotify/server.git", "commit": "7a747e80e8a82144920aa732bd947f799b39b17f"},
+  {"name": "koel", "url": "https://github.com/koel/koel.git", "commit": "4f8753e1329a7212d022bff0b07560a569d90976"},
+  {"name": "BaGet", "url": "https://github.com/loic-sharma/BaGet.git", "commit": "5a8502ca4e3b21acd369d4a98c2529dac2d81cfe"},
+  {"name": "miniserve", "url": "https://github.com/svenstaro/miniserve.git", "commit": "5a3544d0b4c6d69ba0c41254a555517aff96ebbb"}
 ]

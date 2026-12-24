@@ -29,6 +29,9 @@ WEB_SOURCE_RE = re.compile(
     | \bRequest\.(Query|Form|Headers|Cookies|Body|QueryString|Params|Path|Url|RawUrl|Files)\b
     | \bHttpContext\.Request\b
     | \$_(GET|POST|REQUEST|COOKIE|FILES|SERVER|ENV)\b
+    | (?:\$(?:this->)?request|\brequest\(\))->(?:(?:input|get|post|query|all|only|except|cookie|header|route|json|string|str|file|validated|getContent)\s*\(
+        | (?:query|request|cookies)->(?:get|all)\s*\()
+    | \bRequest::(?:input|all)\s*\(
     | \br\.(FormValue|PostFormValue|URL\.Query|URL\.Path|Header\.Get|Body|Form|PostForm|MultipartForm)\b
     | \bc\.(Query|Param|PostForm|GetHeader|BindJSON|ShouldBind\w*|DefaultQuery|FormValue|Params)\b
     | \.getOriginalFilename\s*\( | \.FileName\b | \bheader\.Filename\b | \bfile\.filename\b | \bfile\.name\b | \boriginalname\b

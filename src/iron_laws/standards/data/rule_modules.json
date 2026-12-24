@@ -283,6 +283,18 @@
   "iron_laws.rules.ai_code_configuration",
   "SecurityHardeningAdviceRule"
  ],
+ "AI-130": [
+  "iron_laws.rules.ai_code_runtime",
+  "UnboundedReadRule"
+ ],
+ "AI-131": [
+  "iron_laws.rules.ai_code_runtime",
+  "SecretInArgumentsRule"
+ ],
+ "AI-132": [
+  "iron_laws.rules.ai_code_runtime",
+  "EmptyKeyComparisonRule"
+ ],
  "AI-126": [
   "iron_laws.rules.ai_code_session",
   "SessionPolicyRule"
@@ -346,6 +358,10 @@
  "AIA-109": [
   "iron_laws.rules.ai_agent_surface",
   "PiiToLlmRule"
+ ],
+ "AIA-112": [
+  "iron_laws.rules.ai_agent_surface",
+  "InheritedEnvironmentRule"
  ],
  "ARC-204": [
   "iron_laws.rules.architecture_duplicates",

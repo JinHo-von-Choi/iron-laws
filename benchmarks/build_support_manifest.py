@@ -28,6 +28,7 @@ MOIS_MAPPING = TARGET.with_name("mois_rule_mapping.json")
 CASE_SOURCES = [
     ("tests.test_self_audit_support_cases", "CASES"),
     ("tests.test_rule_cases", "CASES"),
+    ("tests.test_rule_cases", "GRADED_CASES"),
     ("tests.test_ai_arch_typing_cases", "CASES"),
     ("tests.test_regressions", "CASES"),
     ("tests.test_review_rules", "CASES"),
@@ -60,7 +61,10 @@ def build() -> dict[str, dict[str, dict[str, int]]]:
         for _name, rule_id, files, expected in cases:
             languages = {language_of(f) for f in files}
             for lang in languages:
-                positive = any(lines for path, lines in expected.items() if language_of(path) == lang)
+                if isinstance(expected, dict):
+                    positive = any(lines for path, lines in expected.items() if language_of(path) == lang)
+                else:  # GRADED_CASES는 파일을 나누지 않고 지적의 줄과 등급만 적는다
+                    positive = bool(expected)
                 counts[rule_id][lang]["positive" if positive else "negative"] += 1
     return {rule: {lang: dict(c) for lang, c in sorted(langs.items())} for rule, langs in sorted(counts.items())}
 

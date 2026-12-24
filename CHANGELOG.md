@@ -25,6 +25,14 @@
 - `check --format json`은 통과 여부를 종료코드로 알리면서 보고서를 JSON으로 출력한다.
 - `check --only IL-501,IL-504`는 고른 규칙의 지적만 보여 준다. 통과 여부는 전체 지적으로 정한다.
 - `iron-laws --version`
+- 새 규칙 네 개. 모두 `확인 필요`로 내므로 통과를 막지 않는다.
+  - AI-130: 요청 본문, 업로드, 요청이 정한 서버의 응답, 압축을 크기 상한 없이 메모리에 읽는 코드
+  - AI-131: 비밀번호나 토큰을 `curl`, `mysql` 같은 외부 명령의 인자로 넘기는 코드. 실행되는 동안 프로세스 목록에 보인다
+  - AI-132: 서버에 키를 설정하지 않았을 때 빈 값끼리 비교되어 통과되는 인증 코드
+  - AIA-112: 모델이 만든 코드, 코딩 에이전트, MCP 서버를 실행하면서 환경 변수를 모두 물려주는 코드
+- SQL 삽입(IL-501)이 Laravel의 `DB::select`·`DB::statement`·`DB::raw`와 `whereRaw`·`orderByRaw` 계열을 찾고, `$request->input()` 같은 Laravel·Symfony 요청 값을 외부 입력으로 추적한다.
+- 경로 조작(IL-502)이 gin의 `c.File`·`c.FileAttachment`·`c.SaveUploadedFile`을 찾는다.
+- `.ini`와 `.cfg`를 점검한다. 접속 문자열의 비밀번호(IL-101)는 `postgresql+asyncpg://`처럼 드라이버 이름이 붙은 주소와 JDBC 주소의 `password=`에서도 찾는다.
 - 라우트 함수가 매개변수로 받는 외부 입력을 추적한다. FastAPI의 라우트 매개변수와 Pydantic 모델 필드, Flask 경로 변수, Django 뷰의 경로 변수와 `self.kwargs`, NestJS의 `@Query`·`@Param`·`@Body`·`@Headers`가 대상이다. 정수·UUID·Enum·`Literal`처럼 프레임워크가 형식을 검사하는 값과 `Depends`는 뺀다. 이 프레임워크를 쓰는 프로젝트는 SQL, 명령, 경로, SSRF 등의 확정 지적이 늘 수 있다.
 - SSRF(IL-506)가 `httpx`, `aiohttp`, `requests`의 클라이언트 객체로 보낸 요청을 변수 이름과 관계없이 찾는다. `client`나 `session`이라는 이름의 Redis 클라이언트나 ORM 세션은 더는 지적하지 않는다.
 - 명령 실행(IL-504)이 `import { exec as run }`처럼 이름을 바꿔 가져온 함수와 `promisify(exec)`로 만든 함수를 찾는다. 어디서 온 함수인지 알 수 없는 `exec()`는 `확인 필요`로 낸다.
@@ -41,6 +49,7 @@
 - 로그인과 관계없는 `reset()` 호출을 실패 기록 초기화(IL-535)로 보던 문제와, `allUsers`라는 이름의 변수나 설명글에 나온 낱말을 공개 저장소 설정(IL-114)으로 보던 문제를 고친다.
 - 이 저장소를 Claude Code로 직접 열면 MCP 서버가 뜨지 않던 문제를 고친다. 플러그인으로 설치했을 때의 설정은 `.claude-plugin/mcp.json`으로 나눈다.
 - 문자열이나 주석에 NUL 글자가 든 원본 코드를 이진 파일로 보고 점검하지 못하던 문제를 고친다.
+- Flask `send_from_directory`에 넘긴 파일 이름을 경로 조작(IL-502)으로 지적하던 문제를 고친다. Flask가 폴더 밖으로 나가지 못하게 막는다. 폴더 인자에 외부 입력이 들어가면 그대로 지적한다.
 - `url_for`와 Django `reverse`로 만든 주소로 이동하는 코드를 리다이렉트(IL-507)로 지적하던 문제를 고친다.
 - LDAP(IL-508)이 `search(...)`에 넘긴 키워드 인자를 LDAP 필터로 잘못 읽던 문제를 고친다.
 - 한 조건식에 저장된 역할의 비교와 요청 값의 비교가 따로 있을 때, 요청 값으로 권한을 정한다고 지적하던 문제(IL-512)를 고친다.

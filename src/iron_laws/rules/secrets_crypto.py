@@ -66,7 +66,12 @@ SIGNATURES: list[tuple[str, re.Pattern[str], Severity]] = [
     ("평문 개인키", re.compile(r"-----BEGIN (?:RSA |EC |DSA |OPENSSH |ENCRYPTED |PGP )?PRIVATE KEY(?: BLOCK)?-----"), Severity.CRITICAL),
     (
         "자격 증명이 포함된 접속 문자열",
-        re.compile(r"\b(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|redis|rediss|amqp|amqps|mssql|sqlserver)://[^\s:/@'\"]+:(?P<pw>[^\s@/'\"]{3,})@"),
+        re.compile(r"\b(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|redis|rediss|amqp|amqps|mssql|sqlserver)(?:\+\w+)?://[^\s:/@'\"]+:(?P<pw>[^\s@/'\"]{3,})@"),
+        Severity.CRITICAL,
+    ),
+    (
+        "자격 증명이 포함된 접속 문자열",
+        re.compile(r"(?i)\bjdbc:[a-z0-9:]+[^\s'\"]*[?;&]password=(?P<pw>[^\s&;'\"]{3,})"),
         Severity.CRITICAL,
     ),
 ]

@@ -2,6 +2,7 @@
 AI 공격면 점검 계열(AIA) 2: LLM 응답과 MCP 도구 입력을 신뢰 경계 밖의 값으로 다룬다
 - AIA-103: LLM 클라이언트 응답(소스 종류 ai_response)이 코드 실행·명령·SQL 싱크에 닿는다.
 - AIA-104: 웹 요청의 값이 정제 없이 시스템 지시 자리(role=system, system=, SystemMessage)에 들어간다. 사용자 메시지 자리는 대상이 아니다.
+- AIA-112: 모델이 만든 코드, 코딩 에이전트, MCP 서버를 실행하면서 환경 변수를 모두 물려준다.
 - AIA-105: MCP 서버 구현의 도구 설명에 숨은 지시가 있거나, 도구 인자가 검증 없이 파일 경로·명령으로 쓰인다.
 근거는 OWASP Top 10 for Agentic Applications 2026(ASI01·ASI02·ASI05)이며, 행안부 항목이 아닌 오철칙 자체 규칙이다.
 작성자: 최진호
@@ -13,7 +14,14 @@ import re
 from tree_sitter import Node
 
 from iron_laws.core.models import Confidence, Severity, Violation
-from iron_laws.engine.ast_tools import iter_calls, iter_functions, string_value, walk
+from iron_laws.engine.ast_tools import (
+    Call,
+    enclosing_function,
+    iter_calls,
+    iter_functions,
+    string_value,
+    walk,
+)
 from iron_laws.engine.languages import JS_FAMILY, Lang
 from iron_laws.engine.source import SourceFile
 from iron_laws.engine.taint import extra_sources, is_tainted, param_name
@@ -24,6 +32,12 @@ from iron_laws.rules.injection_execution import (
     SqlInjectionRule,
 )
 from iron_laws.rules.injection_paths import PathTraversalRule
+from iron_laws.rules.process_launch import (
+    Launch,
+    definitions_at,
+    launches,
+    passes_whole_environment,
+)
 from iron_laws.rules.sinks import Flow, assess, sink_hits
 
 LLM_IMPORT = re.compile(
@@ -287,6 +301,81 @@ class PiiToLlmRule(AiAttackRule):
             if hits and not masked:
                 found.append(self.at_node(src, call.node, f"개인정보로 보이는 필드({', '.join(hits[:4])})를 외부 LLM 호출({call.callee})에 넣습니다. 가명처리·마스킹을 확인하십시오.", confidence=Confidence.REVIEW))
         return found
+
+
+AGENT_CLI = re.compile(r"^['\"](?:[\w./~-]*/)?(claude|codex|gemini|aider|opencode|cursor-agent|goose|copilot|qwen)(?:\s|['\"])")
+MCP_CLIENT_LAUNCH = re.compile(r"^(?:new)?(?:\w+\.)*(?:StdioServerParameters|StdioClientTransport)$")
+INTERPRETER = re.compile(r"\bsys\.executable\b|['\"](?:[\w./-]*/)?(?:python[\d.]*|node|deno|bun|bash|sh|ruby)['\"]")
+WRITES_FILE = re.compile(r"(?:^|\.)(?:write|write_text|writeFile|writeFileSync)$")
+
+
+class InheritedEnvironmentRule(AiAttackRule):
+    rule_id = "AIA-112"
+    name = "모델이 만든 코드나 에이전트에 환경 변수를 모두 물려주는 코드 탐지"
+    severity = Severity.MEDIUM
+    languages = frozenset({Lang.PYTHON, *JS_FAMILY})
+    plain = (
+        "서버의 환경 변수에는 DB 비밀번호와 API 키가 들어 있습니다. 모델이 만든 코드나 외부 도구를 실행하면서 환경 변수를 그대로 물려주면, "
+        "프롬프트 주입 한 번으로 그 값이 모두 밖으로 나갈 수 있습니다. env를 정하지 않아도 모두 물려받습니다."
+    )
+    how_to_fix = "실행에 필요한 변수만 골라 넘기세요. 예: env={'PATH': os.environ['PATH'], 'HOME': os.environ['HOME']}. 모델이 만든 코드는 비밀값이 없는 격리된 환경에서 실행하세요."
+
+    def check(self, src: SourceFile) -> list[Violation]:
+        if src.root is None:
+            return []
+        found = [
+            self.at_node(src, call.node, "MCP 서버를 실행하면서 환경 변수를 모두 넘깁니다. 서버에 필요한 변수만 골라 넘기십시오.", confidence=Confidence.REVIEW)
+            for call in iter_calls(src) if MCP_CLIENT_LAUNCH.match(call.callee) and self._mcp_env_is_whole(src, call)
+        ]
+        uses_model = LLM_IMPORT.search(src.code_text) is not None
+        for launch in launches(src):
+            inherited = launch.options_known if launch.env is None else passes_whole_environment(src, launch.env)
+            if not inherited:
+                continue
+            what = "코딩 에이전트" if self._runs_agent(src, launch) else "모델이 만든 코드" if uses_model and self._runs_model_output(src, launch) else ""
+            if what:
+                how = "env를 정하지 않아 환경 변수를 모두 물려줍니다" if launch.env is None else "환경 변수를 모두 넘깁니다"
+                found.append(self.at_node(src, launch.call.node, f"{what}를 실행하면서 {how}. 필요한 변수만 골라 넘기십시오.", confidence=Confidence.REVIEW))
+        return found
+
+    @staticmethod
+    def _mcp_env_is_whole(src: SourceFile, call: Call) -> bool:
+        """MCP SDK는 env를 정하지 않으면 안전한 변수만 넘긴다. 그래서 env에 전체를 넣은 경우만 본다"""
+        for arg in call.args:
+            for node in walk(arg):
+                if node.type in ("keyword_argument", "pair"):
+                    key, value = node.child_by_field_name("name") or node.child_by_field_name("key"), node.child_by_field_name("value")
+                    if key is not None and value is not None and src.text_of(key).strip("'\"") == "env":
+                        return passes_whole_environment(src, value)
+        return False
+
+    @staticmethod
+    def _program(src: SourceFile, launch: Launch) -> list[str]:
+        """실행할 프로그램을 적은 식의 원문. 목록이면 첫 항목이다"""
+        if not launch.command:
+            return []
+        first = launch.command[0]
+        texts = []
+        for node in [first, *definitions_at(src, first)]:
+            items = node.named_children if node.type in ("list", "tuple", "array") else [node]
+            texts += [src.text_of(items[0])] if items else []
+        return texts
+
+    def _runs_agent(self, src: SourceFile, launch: Launch) -> bool:
+        return any(AGENT_CLI.match(text.lstrip("fr")) for text in self._program(src, launch))
+
+    def _runs_model_output(self, src: SourceFile, launch: Launch) -> bool:
+        """명령 인자에 모델의 응답이 닿거나, 같은 함수에서 응답을 파일로 쓴 뒤 해석기로 실행한다"""
+        with extra_sources(AI_RESPONSE, "ai_response"):
+            if any(is_tainted(src, node) for node in launch.command):
+                return True
+            scope = enclosing_function(launch.call.node, src.lang)
+            if scope is None or not any(INTERPRETER.search(text) for text in self._program(src, launch)):
+                return False
+            return any(
+                WRITES_FILE.search(call.callee) and any(is_tainted(src, a) for a in call.args)
+                for call in iter_calls(src) if scope.start_byte <= call.node.start_byte < launch.call.node.start_byte
+            )
 
 
 def _code_only(src: SourceFile, node: Node) -> str:

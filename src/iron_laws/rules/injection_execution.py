@@ -47,6 +47,12 @@ from iron_laws.rules.sinks import (
 )
 from iron_laws.standards import mois_ref
 
+# Laravel에서 SQL 문이나 그 조각을 문자열로 받는 함수. 값은 두 번째 인자로 바인딩한다
+LARAVEL_RAW_SQL = (
+    r"(?:^|\\)DB::(?:connection\b.*->)?(?:select|selectOne|scalar|cursor|insert|update|delete|statement|affectingStatement|unprepared|raw)$"
+    r"|(?:->|::)(?:where|orWhere|having|orHaving|orderBy|groupBy|select|from)Raw$"
+)
+
 
 class SqlInjectionRule(SinkRule):
     version = 6
@@ -76,10 +82,12 @@ class SqlInjectionRule(SinkRule):
         Sink.of(GO, r"(^|\.)(Select|Get)$", None),  # sqlx는 (대상, 쿼리, 인자...) 순서
         Sink.of(PHP, r"^(mysqli_query|mysql_query|pg_query|sqlite_query|odbc_exec)$", 1),
         Sink.of(PHP, r"(->|::)(query|exec|prepare|real_query|multi_query)$"),
+        Sink.of(PHP, LARAVEL_RAW_SQL),
         Sink.of(CFAM, r"^(mysql_query|mysql_real_query|sqlite3_exec|PQexec|SQLExecDirect)$", 1),
         Sink.of(RUST, r"(^|::|\.)(query|execute|query_as|query_scalar|raw_sql)$"),
     ]
 
+    sql_fragment_callee = re.compile(LARAVEL_RAW_SQL)
     placeholder_re = re.compile(r"\$\d+|%s|%\(\w+\)s|\?|:\w+|@\w+")
 
     def guard_verdict(self, src: SourceFile, call: Call, arg: Node, facts: dict[str, PassFacts]) -> str | None:
@@ -103,6 +111,8 @@ class SqlInjectionRule(SinkRule):
             return True  # 보간 문자열이 자동으로 파라미터화되는 EF Core API
         if SQL_TEXT_RE.search(context):
             return False
+        if flow is Flow.TAINTED and src.lang is Lang.PHP and self.sql_fragment_callee.search(call.callee):
+            return False  # 조건이나 정렬 조각만 받는 함수라 인자에 SQL 문의 모양이 없다
         # SQL 문이라는 단서가 없으면 DB 객체에서 호출한 확실한 SQL 실행 함수의 외부 입력 도달만 지적한다.
         receiver = call.callee.rsplit(".", 1)[0] if "." in call.callee else call.callee
         return not (

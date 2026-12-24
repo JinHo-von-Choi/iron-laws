@@ -76,6 +76,8 @@ CONFIG_AND_TEMPLATE_EXTENSIONS = [
     ".yaml",
     ".json",
     ".properties",
+    ".ini",
+    ".cfg",
     ".toml",
     ".rules",
     ".html",

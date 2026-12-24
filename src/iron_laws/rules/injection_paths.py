@@ -73,6 +73,13 @@ def _java_file_receiver(src: SourceFile, call: Call) -> bool:
     return receiver is not None and (bool(java_file_origins(src, receiver)) or java_file_declared_type(src, receiver))
 
 
+def _gin_context(src: SourceFile, call: Call) -> bool:
+    """수신자가 `*gin.Context` 형식의 매개변수인가"""
+    scope = enclosing_function(call.node, src.lang)
+    receiver = re.escape(call.callee.rsplit(".", 1)[0])
+    return scope is not None and re.search(rf"\b{receiver}\s+\*gin\.Context\b", src.code_of(scope)) is not None
+
+
 JAVA_FILE_ACCESS = Sink.of(
     frozenset({Lang.JAVA}),
     r"(^|\.)(mkdir|mkdirs|createNewFile|delete|deleteOnExit|renameTo|list|listFiles|exists|isDirectory|isFile|length|lastModified)$",
@@ -98,7 +105,8 @@ class PathTraversalRule(SinkRule):
         # 경로만 받는 열기 함수와 존재 확인. 존재 확인은 파일 유무를 응답으로 드러낸다. 인코딩·모드 인자는 경로가 아니다.
         # 수신자 메서드 싱크(`.exists`)보다 먼저 맞춰야 `os.path.exists`의 인자를 본다
         Sink.of(PY, r"^(codecs\.open|io\.open|os\.path\.(exists|lexists|isfile|isdir))$", 0),
-        Sink.of(PY, r"^(open|os\.path\.join|os\.remove|os\.unlink|os\.rmdir|os\.listdir|os\.makedirs|os\.rename|send_file|send_from_directory|FileResponse|Path|pathlib\.Path|shutil\.\w+)$", None),
+        Sink.of(PY, r"^(open|os\.path\.join|os\.remove|os\.unlink|os\.rmdir|os\.listdir|os\.makedirs|os\.rename|send_file|FileResponse|Path|pathlib\.Path|shutil\.\w+)$", None),
+        Sink.of(PY, r"^(flask\.)?send_from_directory$", 0),  # 파일 이름은 Flask가 폴더 밖으로 나가지 못하게 막는다. 폴더 인자는 막지 않는다
         Sink.of(PY, r"\.(read_text|write_text|read_bytes|write_bytes|mkdir|unlink|rmdir|rename|touch|exists|is_file|is_dir)$", None),
         Sink.of(JS, r"(^|\.)(readFile|readFileSync|writeFile|writeFileSync|createReadStream|createWriteStream|unlink|unlinkSync|readdir|readdirSync|sendFile|download|rm|rmSync|appendFile|appendFileSync)$|^path\.(join|resolve)$", None),
         Sink.of(JAVA, r"^new(File|FileInputStream|FileOutputStream|FileReader|FileWriter|RandomAccessFile)$", None),
@@ -107,6 +115,8 @@ class PathTraversalRule(SinkRule):
         Sink.of(CS, r"^(?:System\.IO\.)?File\.(ReadAll\w+|WriteAll\w+|Open\w*|Delete|Copy|Move|Create\w*|AppendAll\w+|Exists)$", None),
         Sink.of(CS, r"^new(?:System\.IO\.)?(FileStream|StreamReader|StreamWriter)$|^(?:System\.IO\.)?(Path\.Combine|Directory\.\w+)$", None),
         Sink.of(GO, r"^(os\.(Open|OpenFile|ReadFile|WriteFile|Remove|RemoveAll|Create|Mkdir\w*)|ioutil\.\w+|filepath\.Join|http\.ServeFile)$", None),
+        Sink.of(GO, r"\.(File|FileAttachment)$", 0, receiver=_gin_context),
+        Sink.of(GO, r"\.SaveUploadedFile$", 1, receiver=_gin_context),
         Sink.of(PHP, r"^(file_get_contents|file_put_contents|fopen|readfile|unlink|file|copy|rename|mkdir|rmdir|opendir|scandir|move_uploaded_file)$", None),
         Sink.of(CFAM, r"^(fopen|open|freopen|remove|unlink|rename|opendir)$", None),
         Sink.of(RUST, r"(^|::)(File::open|File::create|read_to_string|fs::read|fs::write|remove_file|Path::new|PathBuf::from)$", None),

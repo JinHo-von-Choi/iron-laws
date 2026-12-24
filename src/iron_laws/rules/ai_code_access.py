@@ -50,7 +50,7 @@ class ClientSideAuthRule(AiRule):
 
 
 class LoggingSafetyRule(AiRule):
-    version = 3
+    version = 4
     rule_id = "AI-112"
     name = "민감정보 로깅 및 로그 주입 탐지"
     iron_law = IronLaw.LAW_3
@@ -67,6 +67,11 @@ class LoggingSafetyRule(AiRule):
         Sink.of(PHP, r"^(error_log|var_dump|print_r)$|\$logger->|->(info|error|warning|debug)$", None),
     ]
     sensitive = re.compile(r"(?i)^(pass(word|wd)?|pwd|secret|token|api_?key|apikey|authorization|credit_?card|card_?(no|number)|ssn|jumin|cvv|private_?key|access_?token|refresh_?token|client_?secret|passwd)$|password|passwd|secret|token|apikey|api_key")
+    # 토큰의 개수나 비밀 파일의 위치처럼, 비밀 값 자체가 아닌 것의 이름
+    not_value = re.compile(
+        r"(?i)(?:count|counts|usage|total|limit|budget|length|len|size|remaining|used|cost|dir|directory|path|file|filename|name|type|id|ttl|expir\w*|expires_?(?:at|in)|tokenizer)$|"
+        r"(?:^|_)(?:total|max|min|num|n|input|output|prompt|completion|cached|reasoning|used|remaining|context)_?tokens?$"
+    )
     whole_request = re.compile(r"\b(request\.(json|form|data|get_json\(\))|req\.(body|headers)|request\.(body|headers))\b")
     sanitized = re.compile(r"(?i)repr\(|%r|json\.dumps|escape|sanitize|replace\(|encode|strip\(|quote\(|JSON\.stringify|StringEscapeUtils|Encode")
 
@@ -82,7 +87,7 @@ class LoggingSafetyRule(AiRule):
                 if is_string_node(arg) and not any(n.type == "interpolation" for n in walk(arg)):
                     continue
                 names = identifiers_in(src, arg)
-                if any(self.sensitive.search(n) for n in names):
+                if any(self.sensitive.search(n) and not self.not_value.search(n) for n in names):
                     sensitive_hit = True
                     break
             if sensitive_hit:

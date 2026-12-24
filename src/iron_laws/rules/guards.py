@@ -15,16 +15,17 @@ from iron_laws.engine.source import SourceFile
 from iron_laws.engine.taint import CONDITIONAL_TYPES, definitions
 
 TERMINATOR_TYPES = frozenset(
-    {"return_statement", "raise_statement", "throw_statement", "continue_statement", "break_statement", "return_expression"}
+    {"return_statement", "raise_statement", "throw_statement", "continue_statement", "break_statement", "return_expression", "exit_statement", "throw_expression"}
 )
 EXIT_CALL_RE = re.compile(r"^(sys\.exit|exit|quit|abort|os\._exit|die|panic|process\.exit|os\.Exit|log\.Fatal\w*|Environment\.Exit)$")
-BLOCK_TYPES = frozenset({"block", "statement_block", "compound_statement", "declaration_list"})
+BLOCK_TYPES = frozenset({"block", "statement_block", "compound_statement", "declaration_list", "statement_list"})
 
 
 def _statements(consequence: Node) -> list[Node]:
     """분기 본문의 문장들. 중괄호 없는 한 문장 본문은 그 문장 자체"""
     if consequence.type in BLOCK_TYPES:
-        return [c for c in consequence.named_children if "comment" not in c.type]
+        statements = [c for c in consequence.named_children if "comment" not in c.type]
+        return _statements(statements[0]) if len(statements) == 1 and statements[0].type == "statement_list" else statements  # Go는 블록 안에 문장 목록을 한 겹 더 둔다
     return [consequence]
 
 
@@ -38,6 +39,8 @@ def terminates(src: SourceFile, consequence: Node | None) -> bool:
             return True
         if statement.type == "expression_statement":
             for child in statement.named_children:
+                if child.type == "throw_expression":  # PHP·C#
+                    return True
                 call = _call_of(src, child)
                 if call is not None and EXIT_CALL_RE.search(call):
                     return True

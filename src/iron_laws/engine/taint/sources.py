@@ -12,7 +12,7 @@ from iron_laws.engine.ast_tools import (
     has_interpolation,
     walk,
 )
-from iron_laws.engine.languages import Lang
+from iron_laws.engine.languages import JS_FAMILY, Lang
 from iron_laws.engine.source import SourceFile
 from iron_laws.engine.taint.framework_params import reads_view_kwargs
 from iron_laws.engine.xfile_java import imports as java_imports
@@ -400,8 +400,31 @@ def _java_request_source(src: SourceFile, text: str, at: Node | None) -> bool:
     return False
 
 
+_ENV_VALUE = r"(?:process\.env|import\.meta\.env)\b[^;,)\n]*"
+_ENV_VARIABLE_RE = re.compile(rf"\b(?:const|let|var)\s+(\w+)\s*=\s*{_ENV_VALUE}")
+_URL_VARIABLE_RE = re.compile(r"\b(\w+)\s*=\s*new\s+URL\(\s*([^)\n]*)\)")
+
+
+def _without_config_urls(src: SourceFile, text: str) -> str:
+    """환경변수로 만든 URL의 쿼리(`new URL(process.env.DATABASE_URL).searchParams`)는 배포하는 사람이 정한 설정이므로 입력으로 보지 않는다"""
+
+    def build() -> frozenset[str]:
+        code = "\n".join(src.code_lines)
+        env = set(_ENV_VARIABLE_RE.findall(code))
+        origins: dict[str, list[bool]] = {}
+        for name, value in _URL_VARIABLE_RE.findall(code):
+            origins.setdefault(name, []).append(re.fullmatch(_ENV_VALUE, value.strip()) is not None or value.strip() in env)
+        return frozenset(name for name, trusted in origins.items() if all(trusted))
+
+    names = src.memo("config_urls", build)
+    text = re.sub(rf"new\s+URL\(\s*{_ENV_VALUE}\)\.searchParams\b", "", text)
+    return re.sub(rf"\b(?:{'|'.join(map(re.escape, sorted(names)))})\.searchParams\b", "", text) if names else text
+
+
 def file_source_in(src: SourceFile, text: str, cli: bool, at: Node | None = None) -> bool:
     """파일 정보와 요청 객체의 선언 형식으로 text에 입력 원천이 있는지 본다."""
+    if src.lang in JS_FAMILY and ".searchParams" in text:
+        text = _without_config_urls(src, text)
     if _source_in(text, cli, src.lang, archive_file(src)):
         return True
     if src.lang is Lang.JAVA:

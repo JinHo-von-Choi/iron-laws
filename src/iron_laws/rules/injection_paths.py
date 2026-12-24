@@ -28,6 +28,7 @@ from iron_laws.engine.taint import (
     is_tainted,
     reaching_definitions,
     taint_state,
+    tainted_roots,
 )
 from iron_laws.engine.taint.sanitizers import custom_normalizer
 from iron_laws.rules.guards import (
@@ -80,7 +81,7 @@ JAVA_FILE_ACCESS = Sink.of(
 
 
 class PathTraversalRule(SinkRule):
-    version = 7
+    version = 8
     rule_id = "IL-502"
     taint_ctx = Ctx.PATH
     name = "경로 조작 및 자원 삽입 (Path Traversal) 탐지"
@@ -414,6 +415,8 @@ class PathTraversalRule(SinkRule):
         경로가 정규화된 값이어야 한다. 다른 변수를 검사하거나 싱크 뒤에 검사하면 인정하지 않는다."""
         scope = enclosing_function(call.node, src.lang) or src.root
         names = identifiers_in(src, arg)
+        # 기준 폴더처럼 외부 입력이 닿지 않는 변수의 검사는 이 경로의 검사가 아니다
+        names = names & tainted_roots(taint_state(src, call.node, self.include_cli_sources, ctx=self.taint_ctx)) or names
         if scope is None or not names:
             return None
         defs = [d for n in names for d in reaching_definitions(src, scope, n, arg.start_byte)]
@@ -622,6 +625,10 @@ class PathTraversalRule(SinkRule):
             return self.WEAK_PREFIX_REASON
         return self.SEGMENT_REASON if self.segment_only(src, arg) else None
 
+    # 경로를 이어 붙이거나 객체로 만들기만 하는 호출. 파일은 그 결과를 받는 다른 호출이 연다
+    CALCULATION_RE = re.compile(r"^(?:os\.path\.join|path\.(?:join|resolve)|(?:pathlib\.)?Path|filepath\.Join|(?:System\.IO\.)?Path\.Combine)$|(?:^|::)(?:Path::new|PathBuf::from)$")
+    CALCULATION_REASON = "이 호출은 경로를 계산하기만 합니다. 이 경로로 파일을 여는 곳에서 기준 폴더를 벗어나지 않는지 확인이 필요합니다."
+
     SEGMENT_REASON = "이 경로 변수는 라우터가 `/`를 받지 않아 다른 폴더의 파일을 지정하기 어렵습니다. `..`나 역슬래시를 넣어도 안전한지 확인이 필요합니다."
 
     def guard_verdict(self, src: SourceFile, call: Call, arg: Node, facts: dict[str, PassFacts]) -> str | None:
@@ -638,10 +645,12 @@ class PathTraversalRule(SinkRule):
             return self.WEAK_PREFIX_REASON
         if file_access and not java_file_origins(src, arg):
             return "선언 타입은 java.io.File입니다. 실제 객체의 구현과 파일 접근 동작을 확인하십시오."
+        if facts and all(f.digits for f in facts.values()):
+            return self.GUARD_SKIP
+        if self.CALCULATION_RE.search(call.callee):
+            return self.CALCULATION_REASON
         if not facts:
             return self.SEGMENT_REASON if self.segment_only(src, arg) else None
-        if all(f.digits for f in facts.values()):
-            return self.GUARD_SKIP
         if all(any(".." in b for b in f.blocked) for f in facts.values()):
             blocked_slash = all("/" in f.blocked or "\\" in f.blocked for f in facts.values())
             if self._fixed_base(src, arg, set(facts), blocked_slash):

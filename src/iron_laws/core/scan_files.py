@@ -26,6 +26,7 @@ from iron_laws.engine.project import matches_gitignore
 from iron_laws.engine.source import MAX_REGEX_LINE, BatchSourceState, SourceFile
 
 BINARY_PROBE_BYTES = 8000
+_OTHER_CONTROL_BYTES = re.compile(rb"[\x01-\x08\x0e-\x1a\x1c-\x1f]")
 DEFAULT_EXCLUDE_SET = frozenset(DEFAULT_EXCLUDES)
 # 사람이 쓴 코드를 압축해 배포하는 일이 흔한 확장자. 이 밖의 원본 코드는 줄이 길어도 전체를 점검한다
 MINIFIED_SUFFIXES = frozenset({".js", ".mjs", ".cjs", ".css"})
@@ -69,6 +70,17 @@ def looks_minified(content: str) -> bool:
     lines = content.splitlines() or [content]
     longest = max(len(line) for line in lines)
     return longest > 4_000 or len(content) / len(lines) > 400
+
+
+def _text_with_nul(path: Path, raw: bytes) -> bool:
+    """문자열 안에 NUL 글자를 그대로 적은 원본 코드인가. 이진 파일이나 UTF-16 파일은 다른 제어 문자가 섞이거나 NUL이 많다"""
+    if detect_language(path) is None or raw.count(b"\0") > max(8, len(raw) // 100) or _OTHER_CONTROL_BYTES.search(raw):
+        return False
+    try:
+        raw.decode("utf-8-sig")
+    except UnicodeDecodeError:  # iron-laws: ignore[IL-301] 해석되지 않으면 호출한 쪽이 점검하지 못한 파일로 남긴다
+        return False
+    return True
 
 
 def _decode(raw: bytes) -> tuple[str, str | None]:
@@ -310,10 +322,11 @@ class ScanFileReader:
             if cache is not None and (cached := cache.lookup(rel_path, raw)) is not None:
                 sources.append(cached)
                 continue
-            if b"\0" in raw[:BINARY_PROBE_BYTES]:
+            if b"\0" in raw[:BINARY_PROBE_BYTES] and not _text_with_nul(rel_path, raw):
                 data_skipped += self._skip_by_guess(rel_path, "이진 파일로 판단")
                 continue
             content, note = _decode(raw)
+            content = content.replace("\0", " ")  # 파서는 NUL을 파일의 끝으로 읽을 수 있다. 길이가 같은 공백으로 바꿔 줄과 칸 위치를 지킨다
             if note:
                 self._diagnostics.append(Diagnostic(kind="encoding", severity="warning", file_path=rel, message=note))
             if looks_vendored_js(rel_path):

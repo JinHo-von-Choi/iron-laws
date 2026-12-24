@@ -309,6 +309,67 @@ def test_rule_case(tmp_path: Path, case_id: str, rule_id: str, files: dict[str, 
     assert actual == expected, f"{case_id}: 기대 {expected}, 실제 {actual}"
 
 
+EXPRESS = "const express = require('express');\nconst app = express();\napp.get('/x', async (req, res) => {\n"
+JAVA_SORT = 'import java.util.*;\nclass A {\n  @GetMapping("/x") String m(@RequestParam String sort) {\n    if (!Set.of("name", "id").contains(sort)) %s\n    return jdbc.queryForList("SELECT * FROM t ORDER BY " + sort).toString();\n  }\n}\n'
+PHP_SORT = "<?php\n$c = $_GET['sort'];\nif (!in_array($c, ['name', 'id'], true)) { %s }\nmysqli_query($db, \"SELECT * FROM t ORDER BY $c\");\n"
+PY_BUILD = "from flask import request\ndef build(args):\n    params, where = [], []\n    params.append(args['name'])\n    where.append(%s)\n    return 'SELECT * FROM t WHERE ' + ' AND '.join(where), params\n@app.route('/x')\ndef h():\n    sql, params = build(request.args)\n    cur.execute(sql, params)\n"
+JAVA_URI = 'import java.net.*;\nclass A {\n  @GetMapping("/x") String m(@RequestParam String url) throws Exception {\n    URI u = new URI(url);\n    %s\n    return "";\n  }\n}\n'
+
+
+def _express(*lines: str) -> dict[str, str]:
+    """4번째 줄부터 본문이 놓이는 Express 라우트"""
+    return {"a.js": EXPRESS + "".join(f"  {line}\n" for line in lines) + "});\n"}
+
+
+# (사례 이름, 규칙 ID, {파일: 내용}, 기대 결과 [(줄 번호, 신뢰도)]) - 비슷한 코드의 지적 여부나 신뢰도가 갈리는 지점을 한 쌍으로 확인한다
+GRADED_CASES: list[tuple[str, str, dict[str, str], list[tuple[int, str]]]] = [
+    ("swallow-named-default", "IL-301", {"a.py": "def h(s):\n    try:\n        return int(s)\n    except ValueError:\n        return None\n"}, [(4, "REVIEW")]),
+    ("swallow-broad-default", "IL-301", {"a.py": "def h(s):\n    try:\n        return int(s)\n    except Exception:\n        return None\n"}, [(4, "CONFIRMED")]),
+    ("swallow-cs-filtered", "IL-301", {"A.cs": "class A {\n  int M() {\n    try { return X(); } catch (Exception e) when (e is FormatException) { return 0; }\n  }\n}\n"}, [(3, "REVIEW")]),
+    ("secret-translation", "IL-101", {"src/lang/sv.json": '{\n  "360messengerAuthToken": "360messenger API-nyckel"\n}\n'}, []),
+    ("secret-setting-value", "IL-101", {"src/app/sv.json": '{\n  "360messengerAuthToken": "zq81kdPw02mXv7Lr"\n}\n'}, [(2, "CONFIRMED")]),
+    ("secret-rust-test-module", "IL-101", {"a.rs": 'fn a() { let password = "zq81kdPw02mX"; }\n#[cfg(test)]\nmod tests {\n    fn b() { let password = "zq81kdPw02mX"; }\n}\n'}, [(1, "CONFIRMED"), (4, "REVIEW")]),
+    ("sql-allowlist-java", "IL-501", {"A.java": JAVA_SORT % "throw new IllegalArgumentException();"}, []),
+    ("sql-allowlist-java-only-logs", "IL-501", {"A.java": JAVA_SORT % 'log.warn("x");'}, [(5, "CONFIRMED")]),
+    ("sql-allowlist-php", "IL-501", {"a.php": PHP_SORT % "exit;"}, []),
+    ("sql-allowlist-php-only-logs", "IL-501", {"a.php": PHP_SORT % "error_log('x');"}, [(4, "CONFIRMED")]),
+    ("sql-allowlist-js", "IL-501", _express("const c = req.query.s;", "if (!['name', 'id'].includes(c)) return;", "await db.query(`SELECT * FROM t ORDER BY ${c}`);"), []),
+    ("sql-allowlist-js-with-input", "IL-501", _express("const c = req.query.s;", "if (!['name', req.query.x].includes(c)) return;", "await db.query(`SELECT * FROM t ORDER BY ${c}`);"), [(6, "CONFIRMED")]),
+    ("sql-constant-table", "IL-501", _express("const cols = { a: 'name', b: 'id' };", "const c = cols[req.query.s] || 'id';", "await db.query(`SELECT * FROM t ORDER BY ${c}`);"), []),
+    ("sql-constant-table-fallback", "IL-501", _express("const cols = { a: 'name', b: 'id' };", "const c = cols[req.query.s] || req.query.s;", "await db.query(`SELECT * FROM t ORDER BY ${c}`);"), [(6, "CONFIRMED")]),
+    ("sql-returned-pair", "IL-501", {"a.py": PY_BUILD % "'name = %s'"}, []),
+    ("sql-returned-pair-tainted", "IL-501", {"a.py": PY_BUILD % "'name = ' + args['name']"}, [(10, "CONFIRMED")]),
+    ("cmd-regex-exec", "IL-504", _express("const re = /a(\\d+)/;", "res.json(re.exec(req.query.a));"), []),
+    ("cmd-renamed-exec", "IL-504", {"a.js": "import { exec as run } from 'node:child_process';\n" + _express("run('ls ' + req.query.d);")["a.js"]}, [(5, "CONFIRMED")]),
+    ("cmd-unknown-exec", "IL-504", _express("ssh.exec('ls ' + req.query.d);"), [(4, "REVIEW")]),
+    ("path-computed-then-opened", "IL-502", _express("const p = require('path').join('/data', req.query.f);", "const q = path.join('/data', req.query.f);", "fs.readFileSync(q);"), [(5, "REVIEW"), (6, "CONFIRMED")]),
+    ("xss-json-end", "IL-505", _express("res.end(JSON.stringify({ q: req.query.q }));"), []),
+    ("xss-json-as-html", "IL-505", _express("res.setHeader('Content-Type', 'text/html');", "res.end(JSON.stringify({ q: req.query.q }));"), [(5, "CONFIRMED")]),
+    ("xss-plain-text", "IL-505", _express("res.type('text/plain');", "res.send(req.query.q);"), []),
+    ("xss-plain-text-sometimes", "IL-505", _express("if (a) { res.type('text/plain'); }", "res.send(req.query.q);"), [(5, "CONFIRMED")]),
+    ("ssrf-query-only", "IL-506", _express("await fetch(`https://api.example.com/v1?q=${req.query.q}`);"), []),
+    ("ssrf-host", "IL-506", _express("await fetch(`https://${req.query.h}/v1?q=1`);"), [(4, "CONFIRMED")]),
+    ("ssrf-parse-only", "IL-506", {"A.java": JAVA_URI % 'if (u.getHost() == null) return "bad";'}, [(4, "REVIEW")]),
+    ("ssrf-parse-and-request", "IL-506", {"A.java": JAVA_URI % "HttpClient.newHttpClient().send(HttpRequest.newBuilder(u).build(), null);"}, [(4, "CONFIRMED")]),
+    ("crypto-etag", "IL-102", {"a.js": "const crypto = require('crypto');\nfunction etag(body) { return crypto.createHash('md5').update(body).digest('hex'); }\nfunction hashPassword(password) { return crypto.createHash('md5').update(password).digest('hex'); }\n"}, [(2, "REVIEW"), (3, "CONFIRMED")]),
+    ("password-type-check", "IL-108", {"a.js": "if (typeof password !== \"string\") { stop(); }\nif (password === \"zq81kdPw\") { go(); }\n"}, [(2, "CONFIRMED")]),
+    ("all-users-variable", "IL-114", {"A.java": 'class A {\n  void f(M m) { m.addObject("allUsers", rows); }\n}\n', "b.py": "policy.bindings.append({'members': {'allUsers'}})\n"}, [(1, "CONFIRMED")]),
+    ("login-limiter-reset", "IL-535", _express("await quota.reset(req.ip);", "const u = await login(req.body.name, req.body.password);", "if (!u) { return res.status(401).end(); }", "req.session.user = u.id;"), []),
+    ("skip-with-condition", "IL-302", {"a.test.ts": "import { test } from '@playwright/test';\ntest('a', async ({ browserName }) => {\n  test.skip(browserName === 'webkit', 'webkit에는 없는 기능');\n});\ntest.skip('b', async () => {});\n"}, [(3, "REVIEW"), (5, "CONFIRMED")]),
+    ("log-token-count", "AI-112", {"a.py": "import logging\nlog = logging.getLogger(__name__)\ndef f(usage, access_token):\n    log.info('used %s', usage.total_tokens)\n    log.info('token %s', access_token)\n"}, [(5, "CONFIRMED")]),
+]
+
+
+@pytest.mark.parametrize(("case_id", "rule_id", "files", "expected"), GRADED_CASES, ids=[c[0] for c in GRADED_CASES])
+def test_finding_grade(tmp_path: Path, case_id: str, rule_id: str, files: dict[str, str], expected: list[tuple[int, str]]):
+    for rel, content in files.items():
+        target = tmp_path / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8")
+    found = [v for v in AuditScanner(tmp_path).scan().violations if v.rule_id == rule_id]
+    assert sorted((v.line_number, v.confidence.value) for v in found) == expected, case_id
+
+
 @pytest.mark.parametrize(
     ("rule_id", "files"),
     [

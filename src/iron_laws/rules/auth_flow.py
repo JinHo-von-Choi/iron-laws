@@ -335,10 +335,13 @@ FAIL_SETTER = re.compile(r"(?i)^set\w*(?:fail|attempt|retry)\w*$")
 LOCK_SETTER = re.compile(r"(?i)^set\w*lock\w*$")
 RESET_WORDS = ("fail", "lock", "attempt", "retry")  # 위 세 패턴에 반드시 하나는 들어가는 낱말. 매퍼 문장은 Java·Kotlin에만 있다
 CLEARED_VALUE = re.compile(r"""^(?:0|0L|false|False|["']?[N0]["']?)$""")
+# 뮤텍스의 unlock()이나 소켓의 setblocking()이 아니라 계정의 잠금·실패 횟수를 다루는 호출임을 알려 주는 낱말
+LOGIN_SUBJECT = re.compile(r"(?i)account|user|member|login|log_?on|sign_?in|credential|passw|auth|fail")
 DEFAULT_FAIL_COLUMN = re.compile(r"(?i)fail|^lock|^locked$|retry|attempt")
 
 
 class FailResetRule(BaseRule):
+    version = 2
     rule_id = "IL-535"
     name = "인증 성공 분기 밖에서 로그인 실패 기록을 초기화하는 코드 탐지"
     iron_law = IronLaw.LAW_1
@@ -353,10 +356,9 @@ class FailResetRule(BaseRule):
 
     def _resets(self, project: ProjectContext, src: SourceFile, call: Call) -> bool:
         method = call.callee.rsplit(".", 1)[-1]
-        if RESET_CALL.search(method):
-            return True
         arg = src.text_of(call.args[0]).strip() if len(call.args) == 1 else ""
-        if (FAIL_SETTER.search(method) or LOCK_SETTER.search(method)) and CLEARED_VALUE.match(arg):
+        clears = RESET_CALL.search(method) or (FAIL_SETTER.search(method) or LOCK_SETTER.search(method)) and CLEARED_VALUE.match(arg)
+        if clears and LOGIN_SUBJECT.search(" ".join([call.callee, *(src.text_of(a) for a in call.args)])):
             return True
         statement = project.mappers().resolve(src, call)
         if statement is not None and statement.kind == "update":

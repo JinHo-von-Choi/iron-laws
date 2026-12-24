@@ -471,7 +471,7 @@ def test_changed_rule_version_requires_review(tmp_path: Path, monkeypatch):
     base = _create_baseline(project)
     from iron_laws.rules.secrets_crypto import HardcodedSecretRule
 
-    monkeypatch.setattr(HardcodedSecretRule, "version", 2)
+    monkeypatch.setattr(HardcodedSecretRule, "version", HardcodedSecretRule.version + 1)
     report = AuditScanner(project, baseline=json_baseline(base)).scan()
     review = [v for v in report.violations if v.rule_id == "IL-101"]
     assert review and all(v.baseline_status.value == "review" for v in review)

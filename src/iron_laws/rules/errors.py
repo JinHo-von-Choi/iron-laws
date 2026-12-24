@@ -36,6 +36,13 @@ DEFAULT_VALUE_RE = re.compile(
     r"^\s*+(return|yield)?\s*+(None|null|nil|false|False|true|True|0|-1|\"\"|''|\[\]|\{\}|undefined|\(\)|string\.Empty|default|new\s+\w+(<[^>]*>)?\(\s*\)|Array\.Empty<[^>]*>\(\)|Optional\.empty\(\)|Collections\.empty\w+\(\))\s*;?\s*$"
 )
 
+# 이름만 봐서는 무엇이 실패했는지 알 수 없는 포괄적인 예외. 이것을 잡아 기본값으로 바꾸면 예상하지 못한 오류까지 숨는다
+BROAD_EXCEPTION_RE = re.compile(r"\b(?:Exception|BaseException|Throwable|RuntimeException|Error|SystemException)\b")
+# 입력이 틀리거나 파일이 없는 것이 흔한 결과인 JavaScript 호출. 언어가 예외 종류를 나누지 않아 호출로 구분한다
+JS_EXPECTED_FAILURE_RE = re.compile(
+    r"\bJSON\.parse\(|\bjwt\.(?:verify|decode)\(|\bjwtVerify\(|\batob\(|\bnew URL\(|\bdecodeURI(?:Component)?\(|\b(?:[lf]?stat|access|exists|readFile|readdir|realpath)(?:Sync)?\("
+)
+
 
 def caught_variable(src: SourceFile, handler: Node) -> str | None:
     header = handler_header(src, handler)
@@ -103,7 +110,7 @@ def reports_failure_result(src: SourceFile, handler: Node, body: Node) -> bool:
 
 
 class SwallowedExceptionRule(BaseRule):
-    version = 3
+    version = 4
     rule_id = "IL-301"
     name = "예외 은폐 (로그도 전파도 없는 오류 처리) 탐지"
     iron_law = IronLaw.LAW_3
@@ -196,6 +203,14 @@ class SwallowedExceptionRule(BaseRule):
             text = src.text_of(stmts[0])
             if stmts[0].type == "return_statement":
                 if DEFAULT_VALUE_RE.match(text) or text.strip() in ("return", "return;"):
+                    if self._names_exception(src, header) or self._js_expected_failure(src, handler):
+                        return self.at_node(
+                            src,
+                            handler,
+                            "구체적인 예외를 잡고 기본값을 반환합니다. 호출하는 쪽이 이 값을 실패로 구분하는지 확인하고, 아니면 기록하거나 다시 던지십시오.",
+                            severity=Severity.MEDIUM,
+                            confidence=Confidence.REVIEW,
+                        )
                     return self.at_node(src, handler, "예외를 잡고 기본값을 반환해 오류를 숨깁니다. 기록하거나 다시 던지십시오.")
             elif DEFAULT_VALUE_RE.match(text):
                 return self.at_node(src, handler, "예외를 잡고 아무 의미 없는 식만 실행합니다. 기록하거나 다시 던지십시오.")
@@ -208,9 +223,25 @@ class SwallowedExceptionRule(BaseRule):
         )
 
     @staticmethod
-    def _narrow_control_flow(src: SourceFile, handler: Node, header: str) -> bool:
-        """구체적인 예외 타입을 잡고 try 본문이 짧거나 반복문 흐름 제어(continue·break)인 경우"""
-        if re.search(r"\b(Exception|BaseException|Throwable)\b|except\s*:|catch\s*\(\s*\w+\s*\)", header) or "catch" in header and not re.search(r"\(\s*[\w.|]+\s+\w+\s*\)", header):
+    def _names_exception(src: SourceFile, header: str) -> bool:
+        """잡을 예외를 구체적인 이름으로 적었는가(`except ValueError`, `catch (NumberFormatException e)`). JavaScript의 catch에는 예외 종류가 없다"""
+        if src.lang is Lang.CSHARP and re.search(r"\bwhen\s*\(\s*\w+\s+is\s+(?!null\b)\w", header):
+            return True  # catch (Exception e) when (e is FormatException)
+        if src.lang in JS_FAMILY or BROAD_EXCEPTION_RE.search(header):
+            return False
+        return re.search(r"except\s*\*?\s*[(\w]|catch\s*\(\s*\\?\w", header) is not None
+
+    @staticmethod
+    def _js_expected_failure(src: SourceFile, handler: Node) -> bool:
+        """try 본문이 한두 줄이고, 실패가 흔한 해석·조회 호출만 감쌌는가"""
+        body = handler.parent.child_by_field_name("body") if src.lang in JS_FAMILY and handler.parent is not None else None
+        return body is not None and len(body_statements(body)) <= 2 and JS_EXPECTED_FAILURE_RE.search(src.text_of(body)) is not None
+
+    def _narrow_control_flow(self, src: SourceFile, handler: Node, header: str) -> bool:
+        """무엇이 실패했는지 알 수 있는 짧은 try 본문의 예외를 넘기는 경우"""
+        if self._js_expected_failure(src, handler):
+            return True
+        if not self._names_exception(src, header):
             return False
         parent = handler.parent
         if parent is None:
@@ -275,13 +306,19 @@ class SwallowedExceptionRule(BaseRule):
                     bare = all(
                         not s.named_children or s.type in ("continue_statement", "break_statement") for s in stmts
                     )
+                    returns_error = self._go_returns_error(src, node)
+                    if returns_error and not bare and self._go_passes_new_error(src, stmts[-1]):
+                        continue
+                    hides = returns_error and not bare  # 오류를 돌려줄 수 있는 함수가 nil을 돌려주면 호출한 쪽은 성공으로 안다
                     found.append(
                         self.at_node(
                             src,
                             node,
-                            "err != nil일 때 에러를 반환·기록하지 않고 빠져나갑니다.",
-                            severity=Severity.MEDIUM if bare else Severity.HIGH,
-                            confidence=Confidence.REVIEW if bare else Confidence.CONFIRMED,
+                            "err != nil일 때 에러를 반환·기록하지 않고 빠져나갑니다."
+                            if hides or bare
+                            else "err != nil일 때 실패를 뜻하는 값만 반환하고 원인은 남기지 않습니다. 호출하는 쪽이 실패를 구분하는지 확인하고, 아니면 error를 반환하거나 기록하십시오.",
+                            severity=Severity.HIGH if hides else Severity.MEDIUM,
+                            confidence=Confidence.CONFIRMED if hides else Confidence.REVIEW,
                         )
                     )
             elif node.type in ("assignment_statement", "short_var_declaration"):
@@ -297,6 +334,22 @@ class SwallowedExceptionRule(BaseRule):
                 elif re.search(r",\s*_\s*$", left_text) and re.search(r"\b(Open|ReadFile|ReadAll|Atoi|Parse\w*|Unmarshal|Marshal|Decode|Query\w*|Exec\w*|Create|Stat|Dial\w*|WriteFile|ReadDir|Scan)\w*\(", call_text):
                     found.append(self.at_node(src, node, "에러 반환값을 _ 로 버립니다.", severity=Severity.MEDIUM, confidence=Confidence.REVIEW))
         return found
+
+    @staticmethod
+    def _go_returns_error(src: SourceFile, node: Node) -> bool:
+        """감싼 함수의 마지막 반환 형식이 error인가"""
+        fn = enclosing_function(node, src.lang)
+        result = fn.child_by_field_name("result") if fn is not None else None
+        return result is not None and re.search(r"(?:^|[\s,(])\*?(?:\w+\.)?\w*[eE]rror\s*\)?$", src.text_of(result).strip()) is not None
+
+    @staticmethod
+    def _go_passes_new_error(src: SourceFile, stmt: Node) -> bool:
+        """반환문의 마지막 값이 nil이 아니면 새로 만든 오류나 미리 정한 오류를 전달하는 것이다"""
+        if stmt.type != "return_statement" or not stmt.named_children:
+            return False
+        values = stmt.named_children[0]
+        last = values.named_children[-1] if values.type == "expression_list" and values.named_children else values
+        return src.text_of(last).strip() != "nil"
 
     def _rust(self, src: SourceFile) -> list[Violation]:
         found = []
@@ -319,6 +372,9 @@ class SwallowedExceptionRule(BaseRule):
                     continue
                 vtext = src.text_of(value).strip()
                 if vtext in ("{}", "()", "{ }") or re.fullmatch(r"\{\s*\}", vtext):
+                    if "NotFound" in src.text_of(pattern):
+                        found.append(self.at_node(src, node, "대상이 없다는 오류(NotFound)만 골라 넘어갑니다. 없는 것이 정상인지 확인하십시오.", severity=Severity.MEDIUM, confidence=Confidence.REVIEW))
+                        continue
                     found.append(self.at_node(src, node, "Err 분기를 비워 오류를 삼킵니다."))
         for m in re.finditer(r"\.(parse|read_to_string|open|send|write_all|flush|try_into|from_str)\b[^;\n]*\.unwrap_or(_default|_else)?\(", src.code_text):
             line = src.code_text.count("\n", 0, m.start()) + 1

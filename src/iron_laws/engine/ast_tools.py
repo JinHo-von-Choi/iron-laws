@@ -470,7 +470,7 @@ _LITERAL_TYPES = {
 
 
 def is_literal(node: Node) -> bool:
-    if node.type in ("string", "template_string", "encapsed_string", "interpolated_string_expression"):
+    if node.type in ("string", "string_literal", "template_string", "encapsed_string", "interpolated_string_expression"):
         return not has_interpolation(node)
     if node.type == "parenthesized_expression" and node.named_children:
         return is_literal(node.named_children[0])

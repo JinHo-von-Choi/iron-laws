@@ -19,7 +19,7 @@ from iron_laws.engine.taint.constants import (
     python_container_get_is_literal,
     route_segment_is_literal,
 )
-from iron_laws.engine.taint.nodes import ternary_parts
+from iron_laws.engine.taint.nodes import TERNARY_TYPES, ternary_parts
 
 ASSIGN_TYPES = {
     "assignment",
@@ -179,9 +179,9 @@ def _path_hit(path: str, whole_use: bool, names: set[str]) -> bool:
     return False
 
 
-def dead_ternary_ranges(src: SourceFile, node: Node) -> list[tuple[int, int]]:
-    """node 안에서 조건이 상수인 조건식의 실행되지 않는 갈래(바이트 범위)"""
-    starts = src.memo("ternary_starts", lambda: [n.start_byte for n in src.nodes if n.type in ("ternary_expression", "conditional_expression")])
+def valueless_ternary_ranges(src: SourceFile, node: Node) -> list[tuple[int, int]]:
+    """node 안의 조건식에서 결과 값에 섞이지 않는 부분(바이트 범위): 조건, 그리고 조건이 상수이면 실행되지 않는 갈래"""
+    starts = src.memo("ternary_starts", lambda: [n.start_byte for n in src.nodes if n.type in TERNARY_TYPES])
     at = bisect_left(starts, node.start_byte)
     if at == len(starts) or starts[at] >= node.end_byte:
         return []  # 이 범위에 조건식이 없다
@@ -189,14 +189,16 @@ def dead_ternary_ranges(src: SourceFile, node: Node) -> list[tuple[int, int]]:
     stack = [node]
     while stack:
         n = stack.pop()
-        if n.type in ("ternary_expression", "conditional_expression"):
-            parts3 = ternary_parts(n)
-            known = condition_value(src, parts3[0]) if parts3 is not None else None
-            if known is not None:
-                dead = parts3[2] if known else parts3[1]
-                found.append((dead.start_byte, dead.end_byte))
-                stack.append(parts3[1] if known else parts3[2])
-                continue
+        parts3 = ternary_parts(n) if n.type in TERNARY_TYPES else None
+        if parts3 is not None:
+            known = condition_value(src, parts3[0])
+            found.append((parts3[0].start_byte, parts3[0].end_byte))
+            for branch, alive in ((parts3[1], known is not False), (parts3[2], known is not True)):
+                if alive:
+                    stack.append(branch)
+                else:
+                    found.append((branch.start_byte, branch.end_byte))
+            continue
         stack.extend(n.children)
     return found
 
@@ -210,12 +212,11 @@ def _reads(src: SourceFile, node: Node, skip=None) -> list[tuple[str, bool]]:
         n = stack.pop()
         if skip is not None and skip(n):
             continue
-        if n.type in ("ternary_expression", "conditional_expression"):
-            parts3 = ternary_parts(n)
-            known = condition_value(src, parts3[0]) if parts3 is not None else None
-            if known is not None:
-                stack.append(parts3[1] if known else parts3[2])
-                continue
+        parts3 = ternary_parts(n) if n.type in TERNARY_TYPES else None
+        if parts3 is not None:
+            known = condition_value(src, parts3[0])
+            stack.extend(p for p, alive in ((parts3[1], known is not False), (parts3[2], known is not True)) if alive)
+            continue
         if n.type == "method_invocation" and list_get_is_literal(src, n):
             continue  # 지역 리스트에서 꺼낸 원소가 상수 리터럴이다
         if src.lang is Lang.PYTHON and n.type in ("subscript", "call") and python_container_get_is_literal(src, n):

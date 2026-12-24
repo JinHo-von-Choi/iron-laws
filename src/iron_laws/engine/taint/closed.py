@@ -11,6 +11,7 @@ from tree_sitter import Node
 from iron_laws.engine.ast_tools import enclosing_function
 from iron_laws.engine.languages import Lang
 from iron_laws.engine.source import SourceFile
+from iron_laws.engine.taint.choices import constant_read_ranges
 from iron_laws.engine.taint.constants import (
     _PAREN,
     LANGS,
@@ -26,7 +27,7 @@ from iron_laws.engine.taint.constants import (
     route_segment_is_literal,
 )
 from iron_laws.engine.taint.definitions import reaching_definitions
-from iron_laws.engine.taint.nodes import ternary_parts
+from iron_laws.engine.taint.nodes import TERNARY_TYPES, ternary_parts
 from iron_laws.engine.xfile_java import method_declared_in_enclosing_type
 
 
@@ -34,7 +35,7 @@ def is_closed_value(src: SourceFile, node: Node | None, depth: int = 0) -> bool:
     """값이 코드만으로 정해지는 상수 문자열·숫자인지. 실행되지 않는 갈래의 정의는 보지 않는다. 모르면 False"""
     if node is None or src.lang not in LANGS or depth > MAX_DEPTH:
         return False
-    if _literal(src, node) is not UNKNOWN or const_value(src, node) is not UNKNOWN:
+    if _literal(src, node) is not UNKNOWN or const_value(src, node) is not UNKNOWN or (node.start_byte, node.end_byte) in constant_read_ranges(src, node):
         return True
     if node.type in _PAREN:
         inner = [c for c in node.named_children if "comment" not in c.type]
@@ -42,10 +43,12 @@ def is_closed_value(src: SourceFile, node: Node | None, depth: int = 0) -> bool:
     if node.type in ("binary_expression", "binary_operator") and _operator(src, node) == "+":
         operands = [c for c in node.named_children if "comment" not in c.type]
         return len(operands) == 2 and all(is_closed_value(src, c, depth + 1) for c in operands)
-    if node.type in ("ternary_expression", "conditional_expression"):
+    if node.type in TERNARY_TYPES:
         parts = ternary_parts(node)
-        known = condition_value(src, parts[0]) if parts is not None else None
-        return known is not None and is_closed_value(src, parts[1] if known else parts[2], depth + 1)
+        if parts is None:
+            return False
+        known = condition_value(src, parts[0])
+        return all(is_closed_value(src, p, depth + 1) for p, alive in ((parts[1], known is not False), (parts[2], known is not True)) if alive)
     if node.type == "method_invocation":
         return list_get_is_literal(src, node) or _helper_returns_closed(src, node, depth) or _resolved_returns_closed(src, node, depth)
     if node.type == "string" and src.lang is Lang.PYTHON:

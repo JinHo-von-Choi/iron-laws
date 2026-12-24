@@ -48,7 +48,8 @@ AUTO_APPROVE_KEYS = frozenset({"autoapprove", "alwaysallow", "auto_approve", "al
 AUTO_APPROVE_ARGS = re.compile(r"--dangerously-skip-permissions|--yolo\b|--auto-approve|--trust-all|--approve-all")
 SECRET_ARG = re.compile(r"(?i)(password|passwd|secret|token|api[_-]?key|credential)")
 URL_CREDENTIAL = re.compile(r"://[^/\s:@]*:[^/\s@]+@")  # 사용자 이름이 비어 있는 redis://:비밀@호스트 형태도 포함
-ENV_REFERENCE = re.compile(r"^\s*\$\{?[A-Za-z_][A-Za-z0-9_]*\}?\s*$|^\s*<[^>]+>\s*$|^\s*$")
+# 환경변수나 플러그인 설정을 참조하는 값(`$KEY`, `${KEY}`, `${user_config.api_key}`, `${env:KEY}`). 기본값이 붙은 `${KEY:-값}`은 값을 적은 것이다
+ENV_REFERENCE = re.compile(r"^\s*\$[A-Za-z_][A-Za-z0-9_]*\s*$|^\s*\$\{[A-Za-z_][\w.:]*(?::-)?\}\s*$|^\s*<[^>]+>\s*$|^\s*$")
 logger = logging.getLogger(__name__)
 
 
@@ -206,7 +207,7 @@ def _unpinned_package(command: str, args: list[str]) -> str | None:
 
 
 class McpConfigRule(AiAttackRule):
-    version = 2
+    version = 3
     rule_id = "AIA-102"
     name = "MCP 서버 설정의 공급망·인증 위험 탐지"
     severity = Severity.MEDIUM

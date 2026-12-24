@@ -19,6 +19,7 @@ from iron_laws.rules.base import BaseRule
 
 
 class DisabledTestRule(BaseRule):
+    version = 2
     rule_id = "IL-302"
     name = "단위/통합 테스트 회피 및 통과 위장 탐지"
     iron_law = IronLaw.LAW_3
@@ -39,6 +40,11 @@ class DisabledTestRule(BaseRule):
         (re.compile(r"#\[ignore\b"), "Rust 테스트에 #[ignore]가 지정되어 있습니다.", frozenset({Lang.RUST})),
     ]
     reason_re = re.compile(r"Skip\s*=\s*[\"'][^\"']{3,}[\"']|@Disabled\(\s*[\"'][^\"']{3,}|\[Ignore\(\s*[\"'][^\"']{3,}|reason\s*=\s*[\"'][^\"']{3,}")
+    # 조건과 이유를 함께 적은 Playwright의 건너뛰기, 조건에 따라 시험 함수를 고르는 식
+    js_conditional = re.compile(
+        r"\b(?:it|test|describe)\.(?:skip|fixme)\(\s*(?![\"'`\s)])[^\n]+,\s*[\"'`][^\"'`]{3,}[\"'`]\s*\)|"
+        r"\?[^?:\n]+:\s*(?:it|test|describe)\.skip\b|\?\s*(?:it|test|describe)\.skip\s*:"
+    )
     conditional = re.compile(r"\bt\.Skip(f|Now)?\(|\bself\.skipTest\(|\bpytest\.skip\(|\bmarkTest(Skipped|Incomplete)\(")
 
     def check(self, src: SourceFile) -> list[Violation]:
@@ -48,7 +54,9 @@ class DisabledTestRule(BaseRule):
             matched = False
             for pattern, message, langs in self.unconditional:
                 if src.lang in langs and pattern.search(line):
-                    if self.reason_re.search(line):
+                    if src.lang in JS_FAMILY and self.js_conditional.search(line):
+                        found.append(self.at_line(src, idx, "조건에 따라 테스트를 건너뜁니다. 그 조건이 CI에서도 성립해 늘 건너뛰는 것은 아닌지 확인하십시오.", severity=Severity.MEDIUM, confidence=Confidence.REVIEW))
+                    elif self.reason_re.search(line):
                         found.append(
                             self.at_line(
                                 src,

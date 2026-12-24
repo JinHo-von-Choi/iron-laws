@@ -18,7 +18,7 @@ from iron_laws.engine.languages import JS_FAMILY, Lang
 from iron_laws.engine.project import ProjectContext
 from iron_laws.engine.source import SourceFile
 from iron_laws.rules.base import BaseRule
-from iron_laws.rules.secrets_crypto import SECRET_NAME, SIGNATURES, LineRegexRule, _is_placeholder
+from iron_laws.rules.secrets_crypto import SECRET_NAME, LineRegexRule, _is_placeholder, signature_in
 from iron_laws.rules.sinks import CS, GO, JAVA, JS, PHP, PY, Sink
 from iron_laws.standards import mois_ref
 
@@ -92,6 +92,7 @@ class WeakPasswordPolicyRule(BaseRule):
 
 
 class CommentSensitiveInfoRule(BaseRule):
+    version = 2
     rule_id = "IL-111"
     sensitive_snippet = True
     name = "주석 안의 시스템 주요정보 탐지"
@@ -117,12 +118,14 @@ class CommentSensitiveInfoRule(BaseRule):
                 if m:
                     entries.append((idx, m.group(1)))
         for line_no, text in entries:
-            sig = next((d for d, p, _ in SIGNATURES if p.search(text)), None)
+            sig = signature_in(text)
             if sig:
-                found.append(self.at_line(src, line_no, f"주석에 {sig}이(가) 남아 있습니다.", severity=Severity.HIGH))
+                found.append(self.at_line(src, line_no, f"주석에 {sig[0]}이(가) 남아 있습니다.", severity=Severity.HIGH))
                 continue
             m = self.secret_re.search(text)
-            if m and not _is_placeholder(m.group("v")) and not re.fullmatch(r"[A-Za-z_]+", m.group("v")):
+            value = m.group("v").rstrip(",;|)}]") if m else ""
+            # 낱말만 있으면 형식 이름이고(`password: string`), 괄호나 점으로 이어지면 값을 만드는 코드다(`password: hash(pw)`, `apiKey: process.env.KEY`)
+            if value and not _is_placeholder(value) and not re.fullmatch(r"[A-Za-z_]+(?:\.[A-Za-z_]+)*(?:\(.*)?", value):
                 found.append(self.at_line(src, line_no, "주석에 비밀번호/키로 보이는 값이 남아 있습니다."))
             elif self.ip_re.search(text):
                 found.append(self.at_line(src, line_no, "주석에 내부망 IP 주소가 남아 있습니다 (누출금지 대상정보 제1호 관련).", severity=Severity.LOW))
@@ -175,7 +178,11 @@ class DownloadAndExecuteRule(LineRegexRule):
     ]
 
 
+PUBLIC_OBJECT = "저장소 객체를 누구나 읽을 수 있게 공개합니다."
+
+
 class PermissionRule(LineRegexRule):
+    version = 2
     rule_id = "IL-114"
     name = "중요 자원에 대한 잘못된 권한 설정 탐지"
     iron_law = IronLaw.LAW_1
@@ -188,9 +195,31 @@ class PermissionRule(LineRegexRule):
         (re.compile(r"os\.chmod\([^,]+,\s*0o?777\)|os\.(makedirs|mkdir)\([^)]*mode\s*=\s*0o?777"), "파일 권한을 777로 설정합니다.", Severity.HIGH),
         (re.compile(r"\bumask\(\s*0\s*\)|setWritable\(\s*true\s*,\s*false\s*\)|setReadable\(\s*true\s*,\s*false\s*\)|rwxrwxrwx"), "모든 사용자에게 권한을 열어 둡니다.", Severity.HIGH),
         (re.compile(r"os\.(Chmod|MkdirAll|OpenFile|Mkdir)\([^)]*0o?777"), "파일 권한을 0777로 설정합니다.", Severity.HIGH),
-        (re.compile(r"""\bACL['"]?\s*[:=]\s*['"]public-read(-write)?['"]|\ballUsers\b|\bAllUsers\b|public-read-write"""), "저장소 객체를 누구나 읽을 수 있게 공개합니다.", Severity.HIGH),
+        (re.compile(r"""\bACL['"]?\s*[:=]\s*['"]public-read(-write)?['"]|["'`:/][^"'`\s]*\b[aA]llUsers\b|Grantee\.AllUsers\b|public-read-write"""), PUBLIC_OBJECT, Severity.HIGH),
         (re.compile(r"mkdir\s+-m\s+0?777|install\s+-m\s+0?777"), "디렉터리를 777 권한으로 만듭니다.", Severity.HIGH),
     ]
+    # 설정 파일과 셸에서는 따옴표 없이 쓴다. 코드에서 따옴표 없는 allUsers는 모든 회원을 담은 변수 이름이다
+    bare_all_users = re.compile(r"\ballUsers\b|\bAllUsers\b")
+
+    # 따옴표로 감싼 allUsers가 접근 권한 설정에 쓰였음을 알려 주는 낱말
+    access_context = re.compile(r"(?i)member|entity|role|\bacl|grant|\biam|policy|binding|bucket|storage")
+
+    def check(self, src: SourceFile) -> list[Violation]:
+        found = []
+        for v in super().check(src):
+            near = "\n".join(src.code_lines[max(0, v.line_number - 4) : v.line_number + 3])
+            if v.message == PUBLIC_OBJECT and src.lang is not None and not self.access_context.search(near):
+                continue
+            if src.kind == "actions":
+                v.severity, v.confidence = Severity.MEDIUM, Confidence.REVIEW  # CI 실행기는 작업이 끝나면 지워진다
+            found.append(v)
+        if src.lang is None:
+            taken = {v.line_number for v in found}
+            found += [
+                self.at_line(src, idx, PUBLIC_OBJECT, severity=Severity.HIGH, confidence=self.confidence)
+                for idx, line in src.code_lines_with("allusers") if idx not in taken and self.bare_all_users.search(line)
+            ]
+        return found
 
 
 # 응답·화면으로 나가면 안 되는 값의 이름. 로그인 응답의 접근 토큰처럼 내보내는 것이 정상인 토큰 계열은 넣지 않는다

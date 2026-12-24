@@ -119,13 +119,16 @@ class Analysis:
 IF_FIELDS = ("condition", "consequence", "alternative")  # 조건식·if 문의 구문 트리 필드 이름
 
 
+TERNARY_TYPES = frozenset({"ternary_expression", "conditional_expression"})
+
+
 def ternary_parts(node: Node) -> tuple[Node, Node, Node] | None:
     """(조건, 참일 때 값, 거짓일 때 값). Python 조건식(a if 조건 else b)은 필드 이름이 없어 자식 순서로 찾는다."""
-    if node.type == "conditional_expression":
+    if node.child_by_field_name(IF_FIELDS[0]) is None:
         named = [c for c in node.named_children if "comment" not in c.type]
-        return (named[1], named[0], named[2]) if len(named) == 3 else None
-    parts = tuple(node.child_by_field_name(k) for k in IF_FIELDS)
-    return parts if all(p is not None for p in parts) else None
+        return (named[1], named[0], named[2]) if node.type == "conditional_expression" and len(named) == 3 else None
+    parts = (node.child_by_field_name("condition"), node.child_by_field_name("consequence") or node.child_by_field_name("body"), node.child_by_field_name("alternative"))
+    return parts if all(p is not None for p in parts) else None  # PHP의 `a ?: b`는 조건이 곧 값이라 나누지 않는다
 
 
 def if_parts(node: Node) -> tuple[Node | None, Node | None]:

@@ -13,13 +13,14 @@ from iron_laws.engine.ast_tools import (
     string_value,
 )
 from iron_laws.engine.java_literals import is_closed_java
-from iron_laws.engine.languages import Lang
+from iron_laws.engine.languages import JS_FAMILY, Lang
 from iron_laws.engine.source import SourceFile
 from iron_laws.engine.taint import (
     Ctx,
     is_tainted,
     reaching_definitions,
 )
+from iron_laws.engine.taint.resolve import resolve_any
 from iron_laws.rules.guards import PassFacts
 from iron_laws.rules.injection_common import (
     DB_RECEIVER_RE,
@@ -30,6 +31,7 @@ from iron_laws.rules.injection_common import (
     _context_text,
     quote_guard_verdict,
 )
+from iron_laws.rules.node_process import SHELL_FUNCTIONS, matches_text, runs_shell_command
 from iron_laws.rules.sinks import (
     CFAM,
     CS,
@@ -47,7 +49,7 @@ from iron_laws.standards import mois_ref
 
 
 class SqlInjectionRule(SinkRule):
-    version = 5
+    version = 6
     rule_id = "IL-501"
     taint_ctx = Ctx.SQL
     name = "SQL Injection 취약점 탐지"
@@ -85,6 +87,8 @@ class SqlInjectionRule(SinkRule):
     migration_path_re = re.compile(r"(?i)(migration|alembic|versions|flyway|liquibase|schema|seed)")
 
     def skip_hit(self, src: SourceFile, call: Call, arg: Node, flow: Flow) -> bool:
+        if call.callee.startswith("Promise."):
+            return True  # Promise.all(...)은 DB의 all()이 아니다
         context = _context_text(src, arg)
         if src.lang is Lang.JAVA and flow is Flow.DYNAMIC and is_closed_java(src, arg):
             return True
@@ -252,7 +256,7 @@ class CodeInjectionRule(SinkRule):
 
 
 class CommandInjectionRule(SinkRule):
-    version = 4
+    version = 5
     rule_id = "IL-504"
     taint_ctx = Ctx.SHELL
     name = "운영체제 명령어 삽입 탐지"
@@ -274,7 +278,7 @@ class CommandInjectionRule(SinkRule):
     sinks = [
         Sink.of(PY, r"^(os\.system|os\.popen|commands\.getoutput|pty\.spawn)$"),
         Sink.of(PY, r"^subprocess\.(call|run|Popen|check_output|check_call|getoutput)$"),
-        Sink.of(JS, r"(^|\.)(exec|execSync)$"),
+        Sink.of(JS, r"^[\w$.]+$|^require\(", receiver=runs_shell_command),
         Sink.of(JS, r"(^|\.)(spawn|spawnSync|execFile|execFileSync)$", None),
         Sink.of(JAVA, r"(^|\.)exec$"),
         Sink.of(JAVA, r"^newProcessBuilder$", None),
@@ -310,9 +314,34 @@ class CommandInjectionRule(SinkRule):
 
     def check(self, src: SourceFile) -> list[Violation]:
         found = super().check(src)
+        if src.lang in JS_FAMILY and src.root is not None:
+            found.extend(self._unknown_exec(src, {v.line_number for v in found}))
         if src.lang in JAVA and src.root is not None:
             taken = {v.line_number for v in found}
             found.extend(v for v in self._java_exec_env(src) + self._process_builder_starts(src) if v.line_number not in taken)
+        return found
+
+    @staticmethod
+    def _harmless_wrapper(src: SourceFile, call: Call) -> bool:
+        """프로젝트에 정의된 exec()이고 본문이 프로세스를 띄우지 않는가. 기본값이 있는 매개변수는 호출에서 생략할 수 있다"""
+        count = len(call.args)
+        bodies = [owner.text_of(fn.node) for extra in range(4) for owner, fn in resolve_any(src, call.callee, count + extra, at=call.node)]
+        return bool(bodies) and not any(re.search(r"\bspawn\w*\(|\bexec(?:Sync|File\w*)\(|child_process|childProcess|\bexeca\b", body.split("{", 1)[-1]) for body in bodies)
+
+    def _unknown_exec(self, src: SourceFile, taken: set[int]) -> list[Violation]:
+        """어디서 온 함수인지 알 수 없는 exec·execSync. SSH나 컨테이너 클라이언트의 exec()도 명령을 실행하므로 확인 대상으로 남긴다"""
+        found = []
+        for call in iter_calls(src):
+            receiver, _, method = call.callee.rpartition(".")
+            if method not in SHELL_FUNCTIONS or not call.args or call.line in taken or runs_shell_command(src, call) or matches_text(src, call):
+                continue
+            if (receiver and DB_RECEIVER_RE.search(receiver)) or (not receiver and self._harmless_wrapper(src, call)):
+                continue  # DB의 exec()는 SQL 규칙이 본다
+            if assess(src, call.args[0], ctx=self.taint_ctx) is not Flow.SAFE and not self._allowlisted(src, call, call.args[0]):
+                found.append(self.at_node(
+                    src, call.node, f"변수와 결합한 문자열이 {call.callee}로 넘어갑니다. 이 함수가 운영체제 명령을 실행하는지, 외부 입력이 닿는지 확인하십시오.",
+                    severity=self.downgrade(self.severity), confidence=Confidence.REVIEW,
+                ))
         return found
 
     def _env_verdict(self, key: str | None, key_tainted: bool) -> Confidence:

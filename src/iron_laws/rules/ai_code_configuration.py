@@ -24,7 +24,7 @@ from iron_laws.rules.ai_code_common import (
     AiRule,
 )
 from iron_laws.rules.ai_code_session import flat_settings, spring_profile
-from iron_laws.rules.secrets_crypto import SECRET_NAME, LineRegexRule
+from iron_laws.rules.secrets_crypto import SECRET_NAME, LineRegexRule, names_secret
 
 OPENVEX_NAMESPACE = "https://openvex.dev/ns/"
 
@@ -145,6 +145,7 @@ class HardcodedConfigRule(AiRule):
 
 
 class SecretDefaultFallbackRule(AiRule):
+    version = 2
     rule_id = "AI-102"
     sensitive_snippet = True
     name = "비밀 값의 기본값 폴백 탐지"
@@ -152,7 +153,6 @@ class SecretDefaultFallbackRule(AiRule):
     severity = Severity.HIGH
     plain = "환경변수가 없을 때 '기본 비밀번호/키'로 조용히 동작하게 만들면, 설정을 빼먹은 채 배포돼도 알아채지 못하고 공개된 기본 비밀로 운영됩니다."
     how_to_fix = "비밀 값에는 기본값을 두지 말고, 없으면 시작 단계에서 오류를 내어 실행을 멈추세요. 예: SECRET = os.environ['SECRET_KEY'] (KeyError로 즉시 실패)"
-    name_re = re.compile(rf"(?i){SECRET_NAME}")
     patterns = [
         re.compile(r"""(?:os\.environ\.get|os\.getenv|environ\.get|config|env|getenv|env\.str|env\.get)\(\s*['"](?P<n>[A-Za-z0-9_]+)['"]\s*,\s*(?:default\s*=\s*)?(?P<q>['"])(?P<v>[^'"]+)(?P=q)"""),
         re.compile(r"""process\.env(?:\.(?P<n1>\w+)|\[\s*['"](?P<n2>\w+)['"]\s*\])\s*(?:\|\||\?\?)\s*(?P<q>['"`])(?P<v>[^'"`]+)(?P=q)"""),
@@ -178,7 +178,7 @@ class SecretDefaultFallbackRule(AiRule):
                 groups = m.groupdict()
                 name = next((groups[k] for k in ("n", "n1", "n2") if groups.get(k)), "")
                 value = next((groups[k] for k in ("v", "v2") if groups.get(k)), "")
-                if not name or not value or not self.name_re.search(name) or "${" in value:
+                if not name or not value or not names_secret(name) or "${" in value:
                     continue
                 if re.fullmatch(r"(?i)(your[-_ ].*|<.*>|x{3,}|placeholder|change.?me|todo|none|null|empty|replace.?me)", value.strip()):
                     continue

@@ -40,6 +40,24 @@ def host_decided(src: SourceFile, node: Node, depth: int = 0) -> bool:
     return False
 
 
+def only_query_tainted(src: SourceFile, node: Node, depth: int = 0) -> bool:
+    """호스트와 경로는 코드가 정하고 외부 입력은 `?` 뒤에만 들어가는가. 그러면 접속할 곳도 부르는 API도 바뀌지 않는다"""
+    if src.lang is not Lang.PYTHON and src.lang not in JS_FAMILY:
+        return False
+    if node.type == "identifier" and depth < MAX_DEPTH:
+        values = _values(src, node)
+        return bool(values) and all(is_literal(v) or only_query_tainted(src, v, depth + 1) for v in values)
+    prefix = ""
+    for part in _address_parts(src, node):
+        if isinstance(part, str):
+            prefix += part
+        elif is_tainted(src, part, ctx=Ctx.URL):
+            return HOST_DECIDED.match(prefix) is not None and "?" in prefix
+        else:
+            prefix += "{x}"
+    return False
+
+
 def is_route_address(src: SourceFile, node: Node, depth: int = 0) -> bool:
     """Django의 reverse()로 만든 이 서비스의 주소인가"""
     if src.lang is not Lang.PYTHON:

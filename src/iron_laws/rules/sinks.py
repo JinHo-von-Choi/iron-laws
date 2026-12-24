@@ -24,8 +24,11 @@ from iron_laws.engine.c_syntax import callee_names
 from iron_laws.engine.languages import ALL_LANGS, C_FAMILY, JS_FAMILY, Lang
 from iron_laws.engine.source import SourceFile
 from iron_laws.engine.taint import Ctx, is_tainted, param_name, reaching_definitions, resolve_any
+from iron_laws.engine.taint.bundles import pattern_targets
+from iron_laws.engine.taint.choices import is_fixed_choice
 from iron_laws.engine.taint.closed import is_closed_value
 from iron_laws.engine.taint.constants import in_dead_branch
+from iron_laws.engine.taint.paths import ASSIGN_TYPES, _target_and_value
 from iron_laws.engine.xfile import note_limit
 
 PY = frozenset({Lang.PYTHON})
@@ -104,13 +107,22 @@ def typed_names(src: SourceFile, type_pattern: str, at: Node) -> set[str]:
 
 
 FUNCTION_LIKE = {"arrow_function", "function_expression", "function", "lambda", "lambda_expression", "closure_expression", "func_literal"}
-BROWSER_HINT = re.compile(r"\b(document|window|localStorage|sessionStorage|navigator)\.")
+BROWSER_HINT = re.compile(r"\b(document|window|localStorage|sessionStorage|navigator)\.|\bcredentials\s*:\s*['\"](?:include|same-origin)['\"]|^\s*['\"]use client['\"]", re.MULTILINE)
 SERVER_HINT = re.compile(r"process\.env|require\(\s*['\"](http|https|fs|express|child_process|net)|from\s+['\"](express|http|fs|next/server)|createServer")
 
 
 def looks_like_browser_script(src: SourceFile) -> bool:
     text = src.text
-    return bool(BROWSER_HINT.search(text)) and not SERVER_HINT.search(text)
+    # 화면 컴포넌트 파일(.jsx, .tsx)은 서버에서 도는 단서가 없으면 브라우저 코드로 본다
+    component = src.path.suffix in (".jsx", ".tsx") and re.search(r"\buse(?:State|Effect|Ref|Memo|Callback|Query|Mutation|SWR)\s*[(<]|\bon(?:Click|Submit|Change)\s*=", text)
+    return bool(BROWSER_HINT.search(text) or component) and not SERVER_HINT.search(text)
+
+
+def _unpacked(src: SourceFile, value: Node) -> bool:
+    """`sql, params = build(...)`처럼 여러 이름에 나눠 담는 값. 어느 이름이 오염되는지는 흐름 해석이 칸별로 정해 두었다"""
+    holder = value.parent
+    left, _ = _target_and_value(holder) if holder is not None and holder.type in ASSIGN_TYPES else (None, None)
+    return left is not None and pattern_targets(src, left) is not None
 
 
 def assess(
@@ -126,12 +138,14 @@ def assess(
     if arg.type in ("identifier", "variable_name"):
         scope = enclosing_function(arg, src.lang) or src.root
         if scope is not None:
-            candidates.extend(d for d in reaching_definitions(src, scope, src.text_of(arg).lstrip("$"), arg.start_byte) if not in_dead_branch(src, d))
+            candidates.extend(
+                d for d in reaching_definitions(src, scope, src.text_of(arg).lstrip("$"), arg.start_byte) if not in_dead_branch(src, d) and not _unpacked(src, d)
+            )
     for node in candidates:
         if not is_literal(node) and is_tainted(src, node, cli, seeds, ctx):
             return Flow.TAINTED
     for node in candidates:
-        if is_dynamic_composition(src, node) and not is_closed_value(src, node):
+        if is_dynamic_composition(src, node) and not is_closed_value(src, node) and not is_fixed_choice(src, node):
             return Flow.DYNAMIC
     return Flow.SAFE
 

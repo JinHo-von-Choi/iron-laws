@@ -106,11 +106,18 @@ def test_library_like_names_are_still_scanned(tmp_path: Path, name: str):
 
 def test_minified_or_binary_looking_source_is_a_coverage_gap_not_a_pass(tmp_path: Path):
     minified = "var a=1;" * 3000 + "\n" + CMDI_JS
-    root = _write(tmp_path / "p", {"bundle.js": minified, "nul.js": CMDI_JS.replace("const app", "/*\0*/const app"), "ok.py": "def ok():\n    return 1\n"})
+    root = _write(tmp_path / "p", {"bundle.js": minified, "nul.js": CMDI_JS.replace("const app", "/*\0\1*/const app"), "ok.py": "def ok():\n    return 1\n"})
     report = AuditScanner(root).scan()
     errors = {d.file_path for d in report.diagnostics if d.severity == "error" and d.kind == "coverage"}
     assert errors == {"bundle.js", "nul.js"}
     assert report.summary.scan_status == "incomplete" and not report.summary.is_passed
+
+
+def test_source_with_a_literal_nul_is_scanned(tmp_path: Path):
+    """문자열이나 주석에 NUL 글자를 적은 원본 코드는 그 뒤에 있는 코드까지 점검한다"""
+    root = _write(tmp_path / "p", {"nul.js": CMDI_JS.replace("const app", "/*\0*/const app")})
+    report = AuditScanner(root).scan()
+    assert report.summary.scan_status == "complete" and "IL-504" in _rules(report)
 
 
 def test_library_distribution_names_are_path_rules_not_coverage_errors(tmp_path: Path):

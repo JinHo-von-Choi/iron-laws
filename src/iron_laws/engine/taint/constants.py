@@ -17,7 +17,7 @@ from tree_sitter import Node
 from iron_laws.engine.ast_tools import enclosing_function
 from iron_laws.engine.languages import Lang
 from iron_laws.engine.source import SourceFile
-from iron_laws.engine.taint.nodes import CASE_TYPES, SWITCH_TYPES, ternary_parts
+from iron_laws.engine.taint.nodes import CASE_TYPES, SWITCH_TYPES, TERNARY_TYPES, ternary_parts
 
 UNKNOWN = object()
 LANGS = frozenset({Lang.JAVA, Lang.JAVASCRIPT, Lang.TYPESCRIPT, Lang.PYTHON})
@@ -374,7 +374,7 @@ def in_dead_branch(src: SourceFile, node: Node) -> bool:
                 dead = parent.children_by_field_name("alternative" if known else "consequence")
                 if any(d.id == child.id for d in dead) and not any(lv.id == child.id for lv in live):
                     return True
-        elif parent.type in ("ternary_expression", "conditional_expression"):
+        elif parent.type in TERNARY_TYPES:
             parts = ternary_parts(parent)
             known = condition_value(src, parts[0]) if parts is not None else None
             if known is not None and (parts[2] if known else parts[1]).id == child.id:

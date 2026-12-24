@@ -24,6 +24,7 @@ from iron_laws.engine.taint import (
 )
 from iron_laws.engine.taint.framework_params import ignoring_segments, route_seeds
 from iron_laws.engine.text_match import Markers
+from iron_laws.rules.allowlist import allowlisted
 from iron_laws.rules.base import BaseRule
 from iron_laws.rules.guards import (
     PassFacts,
@@ -255,11 +256,11 @@ class SinkRule(BaseRule):
 
     def _allowlisted(self, src: SourceFile, call: Call, arg: Node) -> bool:
         """싱크에 들어가는 동적 변수가 모두, 싱크보다 앞서 실행되는 허용 목록 검사(`x not in (...)` → 거부, 또는 통과 분기 안에서만 사용)를 거친다"""
-        if src.lang is not Lang.PYTHON:
-            return False
         scope = enclosing_function(call.node, src.lang) or src.root
         if scope is None:
             return False
+        if src.lang is not Lang.PYTHON:
+            return allowlisted(src, arg, call.node, scope)
         names = set()
         for name in identifiers_in(src, arg):
             defs = reaching_definitions(src, scope, name, arg.start_byte)

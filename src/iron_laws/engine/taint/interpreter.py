@@ -29,6 +29,13 @@ from iron_laws.engine.ast_tools import (
 from iron_laws.engine.c_syntax import base_variable
 from iron_laws.engine.languages import C_FAMILY, Lang
 from iron_laws.engine.source import SourceFile
+from iron_laws.engine.taint.bundles import (
+    bundled_values,
+    pattern_targets,
+    returned_expressions,
+    value_path,
+)
+from iron_laws.engine.taint.choices import constant_read_ranges
 from iron_laws.engine.taint.constants import condition_value, switch_case_index, switch_selector
 from iron_laws.engine.taint.framework_params import route_seeds, segments_ignored
 from iron_laws.engine.taint.nodes import (
@@ -57,9 +64,9 @@ from iron_laws.engine.taint.paths import (
     _constant_key,
     _target_and_value,
     _target_paths,
-    dead_ternary_ranges,
     path_root,
     reads_tainted,
+    valueless_ternary_ranges,
 )
 from iron_laws.engine.taint.resolve import _call_parts, _positional_params, param_name, resolve_any
 from iron_laws.engine.taint.sanitizers import (
@@ -144,7 +151,8 @@ def taint_state(
     return frozenset()
 
 
-def _returns_tainted(src: SourceFile, fn_node: Node, seeds: frozenset[str], cli: bool, ctx: Ctx = Ctx.ANY) -> TaintResult:
+def _returns_tainted(src: SourceFile, fn_node: Node, seeds: frozenset[str], cli: bool, ctx: Ctx = Ctx.ANY, part: str | None = None) -> TaintResult:
+    """함수의 반환값이 오염되는가. part를 주면 여러 값을 묶어 돌려주는 함수에서 그 칸 하나만 본다"""
     key = (src.path.as_posix(), fn_node.id, seeds, ctx)
     if key in state.IN_PROGRESS:
         # 오염된 인자가 재귀로 넘어가면 보수적으로 오염으로 본다. 오염된 인자 없이 도는 재귀(디렉터리 순회 등)는 '오염 없음'에서 시작해
@@ -159,7 +167,7 @@ def _returns_tainted(src: SourceFile, fn_node: Node, seeds: frozenset[str], cli:
     state.DEPTH += 1
     try:
         analysis = _analysis(src, fn_node, cli, seeds, ctx, own=key)
-        tainted = any(expr_tainted(src, expr, set(state), cli, ctx) for expr, state in analysis.returns)
+        tainted = any(_part_tainted(src, expr, part, set(state), cli, ctx) for expr, state in analysis.returns)
         if index is not None and index.exhausted:
             return TaintResult.UNKNOWN
         return TaintResult.TAINTED if tainted else TaintResult.CLEAN
@@ -167,6 +175,15 @@ def _returns_tainted(src: SourceFile, fn_node: Node, seeds: frozenset[str], cli:
         state.DEPTH -= 1
         state.IN_PROGRESS.discard(key)
 
+
+
+def _part_tainted(src: SourceFile, expr: Node, part: str | None, names: set[str], cli: bool, ctx: Ctx) -> bool:
+    element = (bundled_values(src, expr) or {}).get(part) if part is not None else None
+    if element is None:
+        return expr_tainted(src, expr, names, cli, ctx)
+    if element.type == "shorthand_property_identifier":
+        return src.text_of(element) in names
+    return expr_tainted(src, element, names, cli, ctx)
 
 
 def _call_is_clean(src: SourceFile, parts, names: set[str], cli: bool, ctx: Ctx, by_name: bool = True) -> bool | None:
@@ -247,13 +264,13 @@ def _cs_network_read(src: SourceFile, callee: str, at: Node | None) -> bool:
     return bool(defs) and all(_CS_NETWORK_READER_RE.search(src.text_of(d)) for d in defs)
 
 
-def _helper_returns_tainted(src: SourceFile, helpers, args: list[Node], names: set[str], cli: bool, ctx: Ctx) -> TaintResult:
+def _helper_returns_tainted(src: SourceFile, helpers, args: list[Node], names: set[str], cli: bool, ctx: Ctx, part: str | None = None) -> TaintResult:
     outcome = TaintResult.CLEAN
     for hsrc, fn in helpers:
         params = _positional_params(hsrc, fn)
         # 인자 자리의 식도 같은 기준으로 판정한다: 인자가 오염된 값을 돌려주는 다른 함수 호출이어도 매개변수가 오염된다
         seeds = frozenset(param_name(hsrc, p) for p, a in zip(params, args, strict=False) if expr_tainted(src, a, names, cli, ctx))
-        result = _returns_tainted(hsrc, fn.node, seeds, cli, ctx)
+        result = _returns_tainted(hsrc, fn.node, seeds, cli, ctx, part)
         if result is TaintResult.TAINTED:
             return result
         if result is TaintResult.UNKNOWN:
@@ -261,15 +278,19 @@ def _helper_returns_tainted(src: SourceFile, helpers, args: list[Node], names: s
     return outcome
 
 
-def _clean_ranges(src: SourceFile, node: Node, names: set[str], cli: bool, ctx: Ctx) -> list[tuple[int, int]] | None:
-    """식 안에 중첩된, 결과가 깨끗한 호출(프로젝트에 정의된 함수)의 바이트 범위.
+def _within(node: Node, ranges: list[tuple[int, int]]) -> bool:
+    return any(a <= node.start_byte and node.end_byte <= b for a, b in ranges)
+
+
+def _clean_ranges(src: SourceFile, node: Node, names: set[str], cli: bool, ctx: Ctx, unused: list[tuple[int, int]]) -> list[tuple[int, int]] | None:
+    """식 안에 중첩된, 결과가 깨끗한 호출(프로젝트에 정의된 함수)의 바이트 범위. unused는 결과 값에 섞이지 않아 보지 않을 범위다.
     중첩된 프로젝트 함수 호출이 오염된 값을 돌려주면(함수 안에서 외부 입력을 읽는 경우 포함) None"""
     if not has_call_within(src, node):
         return []
     ranges: list[tuple[int, int]] = []
     skip_to = -1  # 깨끗한 호출 안에 든 호출은 보지 않는다. 목록에서 바깥 호출 바로 뒤에 이어진다
     for position, (n, parts, after) in enumerate(_calls_below(src, node)):
-        if position < skip_to:
+        if position < skip_to or (unused and _within(n, unused)):
             continue
         # 도달하는 문맥이 정해져 있으면(셸·경로·SQL 등) 그 문맥에 유효한 정제 함수 호출은 중첩되어 있어도 그 호출 범위만 깨끗하다. 문맥을 모르면(ANY) 이름만으로 인정하지 않는다
         clean = _call_is_clean(src, parts, names, cli, ctx, by_name=ctx is not Ctx.ANY)
@@ -305,16 +326,19 @@ def _calls_below(src: SourceFile, node: Node) -> list[tuple[Node, object, int]]:
 
 
 def expr_tainted(src: SourceFile, node: Node, names: set[str], cli: bool = False, ctx: Ctx = Ctx.ANY) -> bool:
-    """이미 계산된 오염 변수 집합을 기준으로 식의 오염 여부를 판정한다. 조건이 상수인 조건식의 실행되지 않는 갈래는 보지 않는다."""
+    """이미 계산된 오염 변수 집합을 기준으로 식의 오염 여부를 판정한다. 조건식의 조건과 실행되지 않는 갈래, 상수만 담은 표에서 고르는 열쇠는 결과 값에 섞이지 않으므로 보지 않는다."""
+    unused = valueless_ternary_ranges(src, node) + constant_read_ranges(src, node)
+    if (node.start_byte, node.end_byte) in unused:
+        return False
     parts = _call_parts(src, node)
     if parts is not None:
         clean = _call_is_clean(src, parts, names, cli, ctx)
         if clean is not None:
             return not clean
-    ranges = _clean_ranges(src, node, names, cli, ctx)
+    ranges = _clean_ranges(src, node, names, cli, ctx, unused)
     if ranges is None:
         return True
-    ranges = list(ranges) + dead_ternary_ranges(src, node)
+    ranges = list(ranges) + unused
     if ranges:
         buf = bytearray(src.data[node.start_byte : node.end_byte])
         for a, b in ranges:
@@ -323,7 +347,7 @@ def expr_tainted(src: SourceFile, node: Node, names: set[str], cli: bool = False
         remaining = buf.decode("utf-8", errors="replace")
         if file_source_in(src, remaining, cli, node):
             return True
-        return reads_tainted(src, node, names, skip=lambda n: any(a <= n.start_byte and n.end_byte <= b for a, b in ranges))
+        return reads_tainted(src, node, names, skip=lambda n: _within(n, ranges))
     if expr_has_source(src, node, cli):
         return True
     return reads_tainted(src, node, names)
@@ -683,6 +707,41 @@ class _Flow:
                     return state | {m.group(0).lstrip("$")}
         return state
 
+    def _split(self, left: Node, right: Node, state: frozenset[str]) -> frozenset[str] | None:
+        """여러 값을 묶은 식이나 그런 값을 돌려주는 함수를 대입할 때, 오염된 칸을 받는 이름만. 칸을 가를 수 없으면 None.
+        `sql, params = build(입력)`에서 입력이 params에만 들어가면 sql은 깨끗하다"""
+        while right.type in ("await_expression", "parenthesized_expression", "await") and right.named_children:
+            right = right.named_children[0]
+        if right.type == "expression_list" and len(right.named_children) == 1:
+            right = right.named_children[0]
+        targets = pattern_targets(self.src, left)
+        single = self.src.text_of(left).lstrip("$") if targets is None and left.type in ("identifier", "variable_name") else None
+        if targets is None and single is None:
+            return None
+        parts = _call_parts(self.src, right)
+        helpers = resolve_any(self.src, parts[0], len(parts[1]), at=getattr(parts, "node", None)) if parts is not None else []
+        if helpers:
+            bundles = [bundled_values(hsrc, expr) for hsrc, fn in helpers for expr in returned_expressions(hsrc, fn.node)]
+            if not bundles or any(b is None for b in bundles):
+                return None
+            keys = set().union(*bundles)
+        else:
+            values = bundled_values(self.src, right)
+            if values is None or single is not None:
+                return None
+            keys = set(values)
+
+        def tainted(key: str) -> bool:
+            if helpers:
+                return _helper_returns_tainted(self.src, helpers, parts[1], set(state), self.cli, self.ctx, key) is not TaintResult.CLEAN
+            return _part_tainted(self.src, right, key, set(state), self.cli, self.ctx)
+
+        if single is not None:
+            return frozenset(value_path(self.src, single, key) for key in keys if tainted(key))
+        if not set(targets.values()) <= keys:
+            return None
+        return frozenset(name for name, key in targets.items() if tainted(key))
+
     def _c_call_effect(self, parts, state: frozenset[str]) -> frozenset[str]:
         """C 입력 함수가 버퍼 인자에 쓴 외부 입력, 문자열 복사 함수가 목적지 버퍼로 옮긴 오염"""
         callee, args = parts
@@ -716,7 +775,10 @@ class _Flow:
                 if first:
                     names = names - {first.group(1)}  # enumerate의 첫 값(순번)은 정수다
         if expr_tainted(self.src, right, set(state), self.cli, self.ctx):
-            return state | names
+            split = self._split(left, right, state) if kill and strong else None
+            if split is None:
+                return state | names
+            return frozenset(n for n in state if path_root(n) not in names) | split
         if kill and strong:
             # 변수 전체를 새 값으로 바꾸면 그 변수의 필드 경로도 함께 지운다
             whole = {n for n in names if n == path_root(n)}

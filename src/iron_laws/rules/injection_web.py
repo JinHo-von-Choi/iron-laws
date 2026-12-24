@@ -6,6 +6,7 @@ from tree_sitter import Node
 from iron_laws.core.models import Confidence, IronLaw, Severity, Violation
 from iron_laws.engine.ast_tools import (
     Call,
+    call_at,
     calls_within,
     enclosing_function,
     is_literal,
@@ -19,10 +20,12 @@ from iron_laws.engine.taint import (
     definitions,
     expr_has_source,
     is_tainted,
+    reaching_definitions,
 )
+from iron_laws.engine.xfile_js import imports as js_imports
 from iron_laws.engine.xfile_python import imports, qualified_name
 from iron_laws.rules.base import BaseRule
-from iron_laws.rules.guards import PassFacts
+from iron_laws.rules.guards import PassFacts, executes_unconditionally, shared_scope
 from iron_laws.rules.http_clients import REQUEST_METHODS, is_http_client
 from iron_laws.rules.injection_common import (
     ESCAPER_RE,
@@ -43,12 +46,12 @@ from iron_laws.rules.sinks import (
     cs_response_receiver,
     looks_like_browser_script,
 )
-from iron_laws.rules.url_shape import host_decided, is_route_address
+from iron_laws.rules.url_shape import host_decided, is_route_address, only_query_tainted
 from iron_laws.standards import mois_ref
 
 
 class XssRule(BaseRule):
-    version = 4
+    version = 5
     rule_id = "IL-505"
     name = "크로스사이트 스크립트(XSS) 탐지"
     iron_law = IronLaw.LAW_5
@@ -123,6 +126,9 @@ class XssRule(BaseRule):
                     arg = call.args[i]
                     if src.lang is Lang.JAVA and (scope := enclosing_function(call.node, src.lang)) is not None and self._json_response(src, scope, call.node):
                         break
+                    if src.lang in JS_FAMILY:
+                        found.extend(self._js_response(src, call, arg))
+                        break
                     if self._unsafe_html_flow(src, arg) is Flow.TAINTED and self._htmlish(src, arg, call.callee):
                         found.append(self.at_node(src, call.node, f"외부 입력이 이스케이프 없이 {call.callee}로 응답에 출력됩니다."))
                         break
@@ -135,6 +141,63 @@ class XssRule(BaseRule):
         if self.config is not None and self.config.policies.entry_points == "public_api":
             found.extend(self._public_api_outputs(src, {v.line_number for v in found}))
         return found
+
+    # 응답 객체에 콘텐츠 유형을 정하는 호출과, 브라우저가 스크립트를 실행하지 않는 유형
+    JS_CONTENT_TYPE_RE = re.compile(r"""(?i)\.(?:type|contentType)\(\s*["'`]([^"'`]+)|["'`]content-type["'`]\s*[,:]\s*["'`]([^"'`]+)""")
+    INERT_TYPE_RE = re.compile(r"(?i)json|text/plain|^te?xt$|csv|octet-stream|^image/(?!svg)|^(?:png|jpe?g|gif|webp)$|pdf|css|event-stream|zip")
+    XML_TYPE_RE = re.compile(r"(?i)xml|svg")
+    # 받은 문자열을 거의 그대로 돌려주는 함수. 라이브러리에서 가져왔어도 입력이 남아 있다고 본다
+    TEXT_FUNCTION_RE = re.compile(r"(?i)(?:^|\.)(?:string|format|sprintf|vsprintf|concat|join|trim|replace\w*|decode\w*|unescape|tostring|template|compile|render\w*|marked|parse)$")
+
+    def _js_content_type(self, src: SourceFile, at: Node) -> str:
+        """응답을 내보내기 전에 반드시 거치는 마지막 콘텐츠 유형 설정. 없으면 빈 문자열"""
+        scope = enclosing_function(at, src.lang) or src.root
+        best = (0, "")
+        for call in iter_calls(src):
+            if not (scope.start_byte <= call.node.start_byte and call.node.end_byte <= at.start_byte):
+                continue
+            head = call.callee + src.text_of(call.node)[len(call.callee) :]
+            match = self.JS_CONTENT_TYPE_RE.search(head) if len(head) < 400 else None
+            if match is not None and executes_unconditionally(call.node, shared_scope(call.node, at, scope)):
+                best = max(best, (call.node.start_byte, match.group(1) or match.group(2)))
+        return best[1]
+
+    def _js_response(self, src: SourceFile, call: Call, arg: Node) -> list[Violation]:
+        """Express·Node 응답 객체로 보내는 값. 객체를 넘기면 JSON으로 나가고, 문자열은 콘텐츠 유형을 정하지 않으면 send()가 HTML로 보낸다"""
+        if self._unsafe_html_flow(src, arg) is not Flow.TAINTED:
+            return []
+        value = self._sole_value(src, arg)
+        content_type = self._js_content_type(src, call.node)
+        if self.INERT_TYPE_RE.search(content_type):
+            return []
+        produced = call_at(src, value)
+        if value.type in ("object", "array") and call.callee.endswith(".send"):
+            return []
+        if produced is not None and produced.callee == "JSON.stringify" and not call.callee.endswith(".send") and not re.search(r"(?i)html", content_type):
+            return []  # Node의 end()·write()는 유형을 HTML로 정하지 않는다
+        reason = ""
+        if self.XML_TYPE_RE.search(content_type):
+            reason = f"응답 유형이 {content_type}이므로, 브라우저가 이 응답을 직접 열 때 그 안의 스크립트가 실행될 수 있는지"
+        elif produced is not None and self._library_function(src, produced):
+            reason = f"라이브러리 함수 {produced.callee}이(가) 입력을 이스케이프하는지"
+        if reason:
+            return [self.at_node(src, call.node, f"외부 입력으로 만든 값을 {call.callee}로 내보냅니다. {reason} 확인하십시오.", severity=Severity.MEDIUM, confidence=Confidence.REVIEW)]
+        return [self.at_node(src, call.node, f"외부 입력이 이스케이프 없이 {call.callee}로 응답에 출력됩니다.")]
+
+    @staticmethod
+    def _sole_value(src: SourceFile, node: Node) -> Node:
+        """변수에 담아 넘기면 그 변수에 넣은 식(하나로 정해질 때)"""
+        if node.type == "identifier":
+            scope = enclosing_function(node, src.lang) or src.root
+            values = reaching_definitions(src, scope, src.text_of(node), node.start_byte) if scope is not None else []
+            node = values[0] if len(values) == 1 else node
+        while node.type in ("await_expression", "parenthesized_expression") and node.named_children:
+            node = node.named_children[0]
+        return node
+
+    def _library_function(self, src: SourceFile, call: Call) -> bool:
+        spec, _ = js_imports(src).get(call.callee.split(".", 1)[0], (None, None))
+        return spec is not None and not spec.startswith((".", "@/", "~/")) and not self.TEXT_FUNCTION_RE.search(call.callee)
 
     def _public_api_outputs(self, src: SourceFile, taken: set[int]) -> list[Violation]:
         """공개 함수의 매개변수가 이스케이프 없이 HTML 출력 싱크에 닿으면 확인 필요로 낸다(웹 입력이 닿는 지적과 겹치면 빼지 않는다)"""
@@ -254,8 +317,6 @@ class XssRule(BaseRule):
     def _json_response(self, src: SourceFile, scope: Node, at: Node) -> bool:
         """출력(at)보다 앞서, 그 출력과 같은 경로에서 무조건 응답 콘텐츠 유형을 JSON으로 정한다.
         주석·일반 문자열이 아니라 설정 호출만 보며, 다른 분기에서만 JSON을 정하면 인정하지 않는다"""
-        from iron_laws.rules.guards import executes_unconditionally, shared_scope
-
         json_calls = src.memo("json_content_calls", lambda: [c.node for c in iter_calls(src) if self.JSON_CONTENT_RE.search(src.code_of(c.node))])
         return any(
             scope.start_byte <= node.start_byte and node.end_byte <= at.start_byte and executes_unconditionally(node, shared_scope(node, at, scope))
@@ -359,7 +420,7 @@ class XssRule(BaseRule):
 
 
 class SsrfRule(SinkRule):
-    version = 3
+    version = 4
     rule_id = "IL-506"
     taint_ctx = Ctx.URL
     name = "서버사이드 요청 위조(SSRF) 탐지"
@@ -427,11 +488,25 @@ class SsrfRule(SinkRule):
             return True
         if call.callee.endswith((".get", ".post")) and src.lang is Lang.RUST and "reqwest" not in src.text:
             return True
-        return False
+        return only_query_tainted(src, arg)
+
+    # 주소를 해석해 객체로 만들기만 하는 호출. 같은 함수에서 요청을 보내지 않으면 접속 대상이 되는지 여기서는 알 수 없다
+    ADDRESS_OBJECT_RE = re.compile(r"^(?:newURI|URI\.create|newUri)$")
+    REQUEST_RE = re.compile(
+        r"openStream|openConnection|HttpRequest|HttpClient|WebClient|RestTemplate|RestClient|\.exchange\(|getFor(?:Object|Entity)|postFor|\.send\w*\(|\bHttp(?:Get|Post|Put|Head)\b|newCall|"
+        r"WebRequest|(?:Get|Post|Put|Send|GetString|GetStream|GetByteArray)Async|Download(?:String|File|Data)|\.retrieve\("
+    )
+    ADDRESS_OBJECT_REASON = "이 함수는 주소를 객체로 만들기만 하고 접속하지 않습니다. 이 주소를 받는 곳에서 서버가 접속하는지 확인이 필요합니다."
+
+    def _address_only(self, src: SourceFile, call: Call) -> bool:
+        scope = enclosing_function(call.node, src.lang)
+        return self.ADDRESS_OBJECT_RE.match(call.callee) is not None and scope is not None and not self.REQUEST_RE.search(src.code_of(scope))
 
     FIXED_HOST_REASON = "주소의 호스트는 코드가 정하고 외부 입력은 그 뒤의 경로나 쿼리에만 들어갑니다. 입력에 든 `../`로 다른 API를 부를 수 있는지 확인이 필요합니다."
 
     def guard_verdict(self, src: SourceFile, call: Call, arg: Node, facts: dict[str, PassFacts]) -> str | None:
+        if self._address_only(src, call):
+            return self.ADDRESS_OBJECT_REASON
         return self.FIXED_HOST_REASON if host_decided(src, arg) else None
 
     def entry_guard(self, src: SourceFile, call: Call, arg: Node) -> str | None:

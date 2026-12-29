@@ -1,5 +1,5 @@
 {
-  "tool_version": "1.15.2",
+  "tool_version": "1.16.0",
   "dataset_commit": "10dfcc54ad02dcfcb358b0ba4a0fef8c919a6d17",
   "mode": "confirmed",
   "command": "benchmarks/owasp_benchmark.py <BenchmarkJava 폴더> confirmed",

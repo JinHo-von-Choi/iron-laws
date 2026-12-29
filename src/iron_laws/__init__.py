@@ -10,7 +10,7 @@ import os
 import sys
 from importlib import import_module
 
-__version__ = "1.15.2"
+__version__ = "1.16.0"
 __author__ = "최진호"
 
 __all__ = [

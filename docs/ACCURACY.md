@@ -89,7 +89,7 @@ Java, JavaScript, Python, C#, Go, Rust, PHP, C/C++ 오픈소스 프로젝트 수
 ## 3. OWASP Benchmark v1.2 (Java, 2,740개 테스트)
 
 - 데이터: BenchmarkJava 커밋 `10dfcc54ad02dcfcb358b0ba4a0fef8c919a6d17`
-- 측정 도구: `benchmarks/owasp_benchmark.py`, 측정 버전: 1.15.2 다음 개발 판
+- 측정 도구: `benchmarks/owasp_benchmark.py`, 측정 버전: 1.16.0
 - 저장소 루트를 점검해 도우미 클래스(`helpers`)와 설정 파일(`src/main/resources/benchmark.properties`)까지 분석하고, 채점은 `testcode` 아래 사례 파일만 한다.
 - 점수 = TPR(취약 사례를 잡은 비율) − FPR(안전 사례를 잘못 잡은 비율)
 - `확정`은 외부 입력이 닿는 것이 코드에서 확인된 지적만, `전체`는 `확인 필요` 지적까지 센 결과다.

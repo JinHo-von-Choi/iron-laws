@@ -13,7 +13,7 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
-      - run: pip install https://github.com/JinHo-von-Choi/iron-laws/releases/download/v1.15.2/iron_laws-1.15.2-py3-none-any.whl
+      - run: pip install https://github.com/JinHo-von-Choi/iron-laws/releases/download/v1.16.0/iron_laws-1.16.0-py3-none-any.whl
       - run: iron-laws audit . --format sarif -o iron-laws.sarif --limit 0 || true
       - uses: github/codeql-action/upload-sarif@v3
         with:

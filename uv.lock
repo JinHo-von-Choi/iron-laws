@@ -435,7 +435,7 @@ requires-dist = [
     { name = "packaging", specifier = ">=23.0" },
     { name = "pydantic", specifier = ">=2.0.0" },
     { name = "python-docx", marker = "extra == 'docx'", specifier = ">=1.1" },
-    { name = "python-hwpx", marker = "extra == 'hwpx'", specifier = ">=6.6,<7" },
+    { name = "python-hwpx", marker = "extra == 'hwpx'", specifier = ">=6.6,<8" },
     { name = "pyyaml", specifier = ">=6.0.0" },
     { name = "rich", specifier = ">=13.0.0" },
     { name = "tree-sitter", specifier = ">=0.26.0" },
@@ -887,14 +887,14 @@ wheels = [
 
 [[package]]
 name = "python-hwpx"
-version = "6.11.0"
+version = "7.4.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "lxml" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/e3/dc/16b5943e7970337d6765de99b1e31ef0a79264105d1d82ec53b5a90aecc5/python_hwpx-6.11.0.tar.gz", hash = "sha256:bc396bf541bfa481538967c7fbc172532d2a7b05e4656fed694250df5b6b5924", size = 1827440, upload-time = "2026-11-02T05:24:57.279Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/ca/2d/3cb29019e8dc6e26b072880d86808a017fc19310fcbbb15bed6688dfefa0/python_hwpx-7.4.0.tar.gz", hash = "sha256:2a1d052de513d3dd6db0f4b991c7deb71799bb3de9e0ca8ae1d601d42540ec57", size = 1805406, upload-time = "2026-12-21T13:05:28.065Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/48/de/74a74551860de79c38095eb305fb943e06c67c3d6732419f70b5abf0ae1c/python_hwpx-6.11.0-py3-none-any.whl", hash = "sha256:4b8369414dcbf32036cf9ac7f9dbfe3dd78d0f62230969034e6e6b5085912a62", size = 1203487, upload-time = "2026-11-02T05:24:55.281Z" },
+    { url = "https://files.pythonhosted.org/packages/ee/72/29b98d4899c7d1910e27ec33ebbdc64a4b9d267a9aea960e54b13367077d/python_hwpx-7.4.0-py3-none-any.whl", hash = "sha256:d55fb763bfbc7e09609b9b4ac9d86144a9557486ae11cf9e7d95c4822dffab5f", size = 1909372, upload-time = "2026-12-21T13:05:26.522Z" },
 ]
 
 [[package]]
